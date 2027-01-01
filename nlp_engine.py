@@ -254,6 +254,11 @@ class IntentRecognizer:
         "find information about", "find information on", "search",
         "find", "lookup",
     ]
+    # Trailing words that are not part of a place name.
+    _WEATHER_FILLER = {
+        "today", "now", "right", "please", "currently", "tomorrow",
+        "outside", "there", "here",
+    }
 
     def _extract_after_trigger(self, text: str, triggers: List[str]) -> Optional[str]:
         """Find the longest matching trigger phrase and return the text after it, trimmed."""
@@ -288,6 +293,12 @@ class IntentRecognizer:
                 if query:
                     params["query"] = query
                     logger.debug(f"Extracted search query: {params['query']}")
+
+            elif intent_name == "weather":
+                location = self._extract_weather_location(user_text)
+                if location:
+                    params["location"] = location
+                    logger.debug(f"Extracted weather location: {location}")
             
             return params
         
@@ -295,6 +306,29 @@ class IntentRecognizer:
             logger.error(f"Error extracting parameters: {e}")
             return {}
     
+    def _extract_weather_location(self, text: str) -> Optional[str]:
+        """Extract an optional place name from a weather request.
+
+        "what's the weather in New Delhi" -> "New Delhi". Returns None for
+        location-less requests ("what's the weather"), which keeps the
+        existing IP-based lookup behaviour.
+        """
+        stripped = text.strip().rstrip("?!. ").strip()
+        match = re.search(
+            r"\b(?:in|at|for)\s+([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F .'\-]{0,39})$",
+            stripped,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        words = match.group(1).strip().split()
+        while words and words[-1].lower() in self._WEATHER_FILLER:
+            words.pop()
+        location = " ".join(words).strip(" .,'-")
+        if not location or location.lower() in {"the", "it", "weather"}:
+            return None
+        return location
+
     def get_supported_intents(self) -> List[str]:
         """Get list of all supported intents"""
         return list(self.commands.keys())

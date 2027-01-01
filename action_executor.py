@@ -10,7 +10,7 @@ import webbrowser
 from copy import deepcopy
 import random
 import logging
-from urllib.parse import quote_plus
+from urllib.parse import quote, quote_plus
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Callable, List
 from config import COMMANDS
@@ -282,11 +282,22 @@ class ActionExecutor:
             return False
 
         try:
-            logger.debug("Fetching weather data...")
-            response = requests.get(
-                "https://wttr.in/?format=3",
-                timeout=5
+            location = ""
+            if parameters:
+                raw_location = parameters.get("location")
+                if isinstance(raw_location, str):
+                    location = raw_location.strip()
+
+            # wttr.in resolves a named place when given one; without a
+            # location it falls back to the caller's IP-based location.
+            # The place name is a *path* segment, so encode spaces as %20
+            # (quote) rather than '+' (quote_plus, meant for query strings).
+            url = (
+                f"https://wttr.in/{quote(location, safe='')}?format=3"
+                if location else "https://wttr.in/?format=3"
             )
+            logger.debug(f"Fetching weather data from {url}...")
+            response = requests.get(url, timeout=5)
             response.raise_for_status()
             weather_data = response.text.strip()
             if not weather_data:

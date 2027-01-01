@@ -107,6 +107,24 @@ class TestIntentRecognizer(unittest.TestCase):
         intent, _, _ = self.recognizer.recognize_intent("how are you doing today")
         self.assertEqual(intent, "greeting")
 
+    def test_weather_location_is_extracted(self):
+        for text, expected in (
+            ("weather in Mumbai", "Mumbai"),
+            ("what's the weather in New Delhi?", "New Delhi"),
+            ("how is weather in bangalore", "bangalore"),
+            ("tell me weather for tokyo", "tokyo"),
+        ):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "weather", text)
+            params = self.recognizer.extract_parameters(text, intent)
+            self.assertEqual(params.get("location"), expected, text)
+
+    def test_weather_without_location_has_no_location_param(self):
+        for text in ("what's the weather", "tell me the weather", "weather",
+                     "what's the weather today"):
+            params = self.recognizer.extract_parameters(text, "weather")
+            self.assertNotIn("location", params, text)
+
     def test_weather_phrases_recognize(self):
         for text in ("what's the weather", "tell me the weather", "weather"):
             intent, _, _ = self.recognizer.recognize_intent(text)
@@ -371,6 +389,35 @@ class TestHonestExecution(unittest.TestCase):
         self.voice.speak.assert_called_with(
             "Sorry, I couldn't fetch weather information."
         )
+
+
+class TestWeatherLocation(unittest.TestCase):
+    """Weather requests honour an explicit city; otherwise fall back to IP."""
+
+    def setUp(self):
+        self.voice = MagicMock()
+        self.executor = ActionExecutor(self.voice)
+
+    def test_location_is_passed_to_wttr(self):
+        fake_response = MagicMock()
+        fake_response.text = "Mumbai: ☀️ +30°C"
+        fake_response.raise_for_status.return_value = None
+        with patch("requests.get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", {"location": "New Delhi"})
+        self.assertTrue(result)
+        self.assertEqual(
+            getter.call_args.args[0],
+            "https://wttr.in/New%20Delhi?format=3",
+        )
+
+    def test_missing_location_keeps_ip_lookup(self):
+        fake_response = MagicMock()
+        fake_response.text = "Bengaluru: 🌤 +27°C"
+        fake_response.raise_for_status.return_value = None
+        with patch("requests.get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", {})
+        self.assertTrue(result)
+        self.assertEqual(getter.call_args.args[0], "https://wttr.in/?format=3")
 
 
 class TestAppEntities(unittest.TestCase):
