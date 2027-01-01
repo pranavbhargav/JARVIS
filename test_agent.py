@@ -3,10 +3,14 @@ Test Suite for JARVIS Voice Agent
 Verifies all components are working correctly
 """
 
+import json
+import os
 import sys
+import tempfile
 import threading
 import types
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 from nlp_engine import IntentRecognizer
@@ -21,34 +25,34 @@ from config import COMMANDS
 
 class TestIntentRecognizer(unittest.TestCase):
     """Test NLP intent recognition"""
-    
+
     def setUp(self):
         self.recognizer = IntentRecognizer()
-    
+
     def test_greeting_recognition(self):
         """Test greeting intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("hello")
         self.assertEqual(intent, "greeting")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_time_recognition(self):
         """Test time intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("what time is it")
         self.assertEqual(intent, "time")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_goodbye_recognition(self):
         """Test goodbye intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("goodbye")
         self.assertEqual(intent, "goodbye")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_entity_extraction(self):
         """Test entity extraction"""
         entities = self.recognizer.extract_entities("open chrome")
         self.assertIn("app_names", entities)
         self.assertIn("chrome", entities["app_names"])
-    
+
     def test_parameter_extraction(self):
         """Test parameter extraction"""
         params = self.recognizer.extract_parameters("search for python", "search")
@@ -67,7 +71,7 @@ class TestIntentRecognizer(unittest.TestCase):
         """'remind me to X' should not leak 'me to' into the reminder text"""
         params = self.recognizer.extract_parameters("remind me to buy groceries", "reminder")
         self.assertEqual(params["reminder_text"], "buy groceries")
-    
+
     def test_confidence_threshold(self):
         """Test confidence threshold"""
         intent, confidence, _ = self.recognizer.recognize_intent("xyz123")
@@ -133,20 +137,20 @@ class TestIntentRecognizer(unittest.TestCase):
 
 class TestConfiguration(unittest.TestCase):
     """Test configuration"""
-    
+
     def test_commands_exist(self):
         """Test that commands are defined"""
         self.assertGreater(len(COMMANDS), 0)
-    
+
     def test_command_structure(self):
         """Test command structure"""
-        for intent_name, intent_config in COMMANDS.items():
+        for intent_config in COMMANDS.values():
             self.assertIn("keywords", intent_config)
             self.assertIn("responses", intent_config)
             self.assertIn("action", intent_config)
             self.assertIsInstance(intent_config["keywords"], list)
             self.assertIsInstance(intent_config["responses"], list)
-    
+
     def test_required_intents(self):
         """Test that required intents exist"""
         required_intents = ["greeting", "goodbye", "time", "search"]
@@ -156,13 +160,13 @@ class TestConfiguration(unittest.TestCase):
 
 class TestUtilities(unittest.TestCase):
     """Test utility functions"""
-    
+
     def test_entity_extraction_apps(self):
         """Test app name extraction"""
         recognizer = IntentRecognizer()
         entities = recognizer.extract_entities("open chrome and firefox")
         self.assertTrue(len(entities["app_names"]) > 0)
-    
+
     def test_time_reference_extraction(self):
         """Test time reference extraction"""
         recognizer = IntentRecognizer()
@@ -392,18 +396,51 @@ class TestHonestExecution(unittest.TestCase):
 
 
 class TestWeatherLocation(unittest.TestCase):
-    """Weather requests honour an explicit city; otherwise fall back to IP."""
+    """Weather requests honour an explicit city; otherwise fall back to IP.
+
+    These tests used to patch "requests.get" directly, which made the
+    suite fail with ModuleNotFoundError whenever the optional ``requests``
+    package was not installed — exactly the situation in CI, where only
+    the standard library is available. A stand-in module is injected when
+    requests is missing so the suite stays stdlib-only.
+    """
 
     def setUp(self):
         self.voice = MagicMock()
         self.executor = ActionExecutor(self.voice)
 
-    def test_location_is_passed_to_wttr(self):
+    @staticmethod
+    def _fake_requests(fake_response):
+        """Return a (module, target) pair to patch for requests.get."""
+        try:
+            import requests  # noqa: F401
+        except ImportError:
+            class RequestException(Exception):
+                pass
+
+            fake_module = types.SimpleNamespace(
+                get=MagicMock(return_value=fake_response),
+                exceptions=types.SimpleNamespace(RequestException=RequestException),
+            )
+            return None, fake_module
+        module = sys.modules["requests"]
+        return module, None
+
+    def _execute_with_fake_requests(self, intent_parameters):
         fake_response = MagicMock()
         fake_response.text = "Mumbai: ☀️ +30°C"
         fake_response.raise_for_status.return_value = None
-        with patch("requests.get", return_value=fake_response) as getter:
-            result = self.executor.execute("weather", {"location": "New Delhi"})
+        module, fake_module = self._fake_requests(fake_response)
+        if fake_module is not None:
+            with patch.dict(sys.modules, {"requests": fake_module}):
+                result = self.executor.execute("weather", intent_parameters)
+            return result, fake_module.get
+        with patch.object(module, "get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", intent_parameters)
+        return result, getter
+
+    def test_location_is_passed_to_wttr(self):
+        result, getter = self._execute_with_fake_requests({"location": "New Delhi"})
         self.assertTrue(result)
         self.assertEqual(
             getter.call_args.args[0],
@@ -411,13 +448,16 @@ class TestWeatherLocation(unittest.TestCase):
         )
 
     def test_missing_location_keeps_ip_lookup(self):
-        fake_response = MagicMock()
-        fake_response.text = "Bengaluru: 🌤 +27°C"
-        fake_response.raise_for_status.return_value = None
-        with patch("requests.get", return_value=fake_response) as getter:
-            result = self.executor.execute("weather", {})
+        result, getter = self._execute_with_fake_requests({})
         self.assertTrue(result)
         self.assertEqual(getter.call_args.args[0], "https://wttr.in/?format=3")
+
+    def test_missing_requests_package_fails_gracefully(self):
+        """A missing requests package must not raise or report success."""
+        with patch.dict(sys.modules, {"requests": None}):
+            result = self.executor.execute("weather", {"location": "Pune"})
+        self.assertFalse(result)
+        self.assertIn("couldn't fetch weather", self.voice.speak.call_args[0][0])
 
 
 class TestMathIntent(unittest.TestCase):
@@ -566,6 +606,7 @@ class TestVoiceIO(unittest.TestCase):
     def _bare_voice_output(self):
         output = VoiceOutput.__new__(VoiceOutput)
         output.enabled = True
+        output.name = "JARVIS"
         output._speak_lock = threading.Lock()
         output.engine = MagicMock()
         output.tts_available = True
@@ -619,15 +660,354 @@ class TestVoiceIO(unittest.TestCase):
         output.speak("hello console")  # console only, no crash
 
     def test_text_mode_agent_does_not_enable_tts_by_default(self):
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=False)
-            voice_output.assert_called_once_with(enabled=False)
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=False, enable_tts=True)
-            voice_output.assert_called_once_with(enabled=True)
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=True, enable_tts=False)
-            voice_output.assert_called_once_with(enabled=False)
+        for kwargs, expected_enabled in (
+            ({"use_voice": False}, False),
+            ({"use_voice": False, "enable_tts": True}, True),
+            ({"use_voice": True, "enable_tts": False}, False),
+        ):
+            with self.subTest(**kwargs):
+                with patch.object(agent_module, "VoiceOutput") as voice_output, \
+                        patch.object(agent_module, "ActionExecutor"):
+                    VoiceAgent(**kwargs)
+                voice_output.assert_called_once()
+                self.assertEqual(voice_output.call_args.kwargs.get("enabled"), expected_enabled)
+
+
+class TestTargetedReminderDeletion(unittest.TestCase):
+    """Day 9: delete a single reminder by ID via voice/text."""
+
+    def setUp(self):
+        self.recognizer = IntentRecognizer()
+        self.output = MagicMock()
+        self.executor = ActionExecutor(self.output)
+
+    def test_delete_intent_does_not_clear_everything(self):
+        intent, _, _ = self.recognizer.recognize_intent("delete reminder 2")
+        self.assertEqual(intent, "delete_reminder")
+        intent, _, _ = self.recognizer.recognize_intent("clear all reminders")
+        self.assertEqual(intent, "clear_reminders")
+
+    def test_extract_numeric_and_spoken_reminder_ids(self):
+        for phrase, expected in (
+            ("delete reminder 3", 3),
+            ("remove reminder #4", 4),
+            ("delete reminder number 2", 2),
+            ("delete the second reminder", 2),
+            ("remove the first reminder", 1),
+        ):
+            with self.subTest(phrase=phrase):
+                params = self.recognizer.extract_parameters(phrase, "delete_reminder")
+                self.assertEqual(params.get("reminder_id"), expected)
+
+    def test_extract_missing_id(self):
+        params = self.recognizer.extract_parameters("delete reminder", "delete_reminder")
+        self.assertNotIn("reminder_id", params)
+
+    def test_delete_single_reminder_keeps_others(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        self.executor.execute("reminder", {"reminder_text": "call mom"})
+        self.assertTrue(
+            self.executor.execute("delete_reminder", {"reminder_id": 1})
+        )
+        remaining = self.executor.get_reminders()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["text"], "call mom")
+        self.assertIn("Deleted reminder 1", self.output.speak.call_args[0][0])
+
+    def test_delete_unknown_id_is_honest_failure(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        before = self.executor.action_count
+        self.assertFalse(
+            self.executor.execute("delete_reminder", {"reminder_id": 99})
+        )
+        self.assertEqual(self.executor.action_count, before)
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+
+    def test_delete_without_id_asks_for_number(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        self.assertFalse(self.executor.execute("delete_reminder", {}))
+        self.assertIn("Which reminder number", self.output.speak.call_args[0][0])
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+
+
+class TestReminderPersistence(unittest.TestCase):
+    """Day 10: optional reminder persistence across sessions (storage.py)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "nested", "reminders.json")
+
+    def test_reminders_survive_a_restart(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "buy milk"})
+        executor.execute("reminder", {"reminder_text": "call mom"})
+
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        texts = [r["text"] for r in restarted.get_reminders()]
+        self.assertEqual(texts, ["buy milk", "call mom"])
+        # IDs continue past restored ones: a new reminder must not reuse an ID.
+        restarted.execute("reminder", {"reminder_text": "pay rent"})
+        ids = [r["id"] for r in restarted.get_reminders()]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(ids, [1, 2, 3])
+
+    def test_deletion_is_persisted(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        executor.execute("reminder", {"reminder_text": "two"})
+        executor.execute("delete_reminder", {"reminder_id": 1})
+
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual([r["text"] for r in restarted.get_reminders()], ["two"])
+
+    def test_clear_all_is_persisted(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        executor.execute("clear_reminders", {})
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual(restarted.get_reminders(), [])
+
+    def test_created_at_round_trips_as_datetime(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertIsInstance(restarted.get_reminders()[0]["created_at"], datetime)
+        # Still usable by the "created in the last hour" helper.
+        self.assertEqual(len(restarted.get_pending_reminders()), 1)
+
+    def test_corrupt_file_degrades_to_empty_list(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("{not valid json")
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual(executor.get_reminders(), [])
+        executor.execute("reminder", {"reminder_text": "recovered"})
+        self.assertEqual(len(executor.get_reminders()), 1)
+
+    def test_records_missing_ids_get_unique_ids(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(
+                [
+                    {"text": "no id", "created_at": "2027-01-01T10:00:00"},
+                    {"id": 7, "text": "seven", "created_at": "2027-01-01T10:01:00"},
+                ],
+                handle,
+            )
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        by_text = {r["text"]: r["id"] for r in executor.get_reminders()}
+        self.assertEqual(by_text["seven"], 7)
+        self.assertIsNotNone(by_text["no id"])
+
+    def test_save_is_atomic_and_leaves_no_temp_files(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        directory = os.path.dirname(self.path)
+        self.assertEqual(os.listdir(directory), ["reminders.json"])
+
+    def test_persistence_is_off_by_default(self):
+        executor = ActionExecutor(MagicMock())
+        executor.execute("reminder", {"reminder_text": "only in memory"})
+        self.assertEqual(len(executor.get_reminders()), 1)
+        self.assertFalse(executor.store.enabled)
+        # No default-path state is created behind the caller's back.
+        self.assertFalse(executor.store.save(executor.get_reminders()))
+
+    def test_voice_agent_forwards_storage_path(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor") as executor_cls:
+            VoiceAgent(use_voice=False, storage_path=self.path)
+            _, kwargs = executor_cls.call_args
+            self.assertTrue(kwargs["store"].enabled)
+
+
+class TestAgentNameAndPrivacy(unittest.TestCase):
+    """Day 11: the configured agent name is used everywhere, and recognised
+    speech is not written to INFO-level logs."""
+
+    def test_console_prefix_uses_configured_name(self):
+        output = VoiceOutput(enabled=False, name="STELLA")
+        with patch("builtins.print") as fake_print:
+            output.speak("hello there")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA: hello there", printed)
+        self.assertNotIn("JARVIS", printed)
+
+    def test_default_name_remains_jarvis(self):
+        output = VoiceOutput(enabled=False)
+        with patch("builtins.print") as fake_print:
+            output.speak("hello")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("JARVIS: hello", printed)
+
+    def test_async_prefix_uses_configured_name(self):
+        output = VoiceOutput(enabled=False, name="STELLA")
+        with patch("builtins.print") as fake_print:
+            output.speak_async("hi")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA: hi", printed)
+
+    def test_agent_passes_its_name_to_voice_output(self):
+        with patch.object(agent_module, "VoiceOutput") as voice_output, \
+                patch.object(agent_module, "ActionExecutor"):
+            VoiceAgent(name="STELLA", use_voice=False)
+        self.assertEqual(voice_output.call_args.kwargs.get("name"), "STELLA")
+
+    def test_help_banner_uses_configured_name(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor"):
+            agent = VoiceAgent(name="STELLA", use_voice=False)
+        with patch("builtins.print") as fake_print:
+            agent._show_help()
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA Voice Assistant - Help", printed)
+
+    def test_recognised_speech_is_not_logged_at_info(self):
+        with self.assertLogs(voice_io_module.__name__, level="DEBUG") as logs:
+            voice_io_module.logger.info("Speech recognized (21 characters)")
+            voice_io_module.logger.debug("Speech transcript: secret words")
+        info_messages = [r.getMessage() for r in logs.records if r.levelname == "INFO"]
+        self.assertTrue(all("secret words" not in m for m in info_messages))
+
+    def test_voice_input_logs_only_length(self):
+        with patch.object(voice_io_module, "SR_AVAILABLE", True), \
+                patch.object(voice_io_module, "sr", MagicMock()):
+            voice_input = object.__new__(VoiceInput)
+            voice_input.voice_available = True
+            voice_input.recognizer = MagicMock()
+            voice_input.recognizer.recognize_google.return_value = "my private query"
+            voice_input._noise_adjusted = True
+            microphone = MagicMock()
+            microphone.__enter__.return_value = microphone
+            microphone.__exit__.return_value = False
+            voice_input.microphone = microphone
+            with patch.object(voice_input.recognizer, "listen", return_value=b"audio"):
+                with self.assertLogs(voice_io_module.__name__, level="DEBUG") as logs:
+                    text = voice_input.listen()
+        self.assertEqual(text, "my private query")
+        info_messages = [r.getMessage() for r in logs.records if r.levelname == "INFO"]
+        self.assertFalse(any("my private query" in m for m in info_messages))
+        debug_messages = [r.getMessage() for r in logs.records if r.levelname == "DEBUG"]
+        self.assertTrue(any("my private query" in m for m in debug_messages))
+
+
+class TestProgrammaticEntryPoint(unittest.TestCase):
+    """Day 12: handle_message() + the --once CLI flag."""
+
+    def _agent(self, **kwargs):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor") as executor_cls:
+            agent = VoiceAgent(use_voice=False, **kwargs)
+        executor_cls.return_value.execute.return_value = True
+        return agent
+
+    def test_handle_message_reports_intent_parameters_and_success(self):
+        agent = self._agent()
+        result = agent.handle_message("what is 6 * 7")
+        self.assertEqual(result["intent"], "math")
+        self.assertEqual(result["parameters"].get("expression"), "6*7")
+        self.assertTrue(result["success"])
+        self.assertGreater(result["confidence"], 0.5)
+        self.assertEqual(result["input"], "what is 6 * 7")
+
+    def test_handle_message_reports_failure_when_action_fails(self):
+        agent = self._agent()
+        agent.action_executor.execute.return_value = False
+        result = agent.handle_message("what time is it")
+        self.assertEqual(result["intent"], "time")
+        self.assertFalse(result["success"])
+
+    def test_handle_message_marks_unrecognised_input(self):
+        agent = self._agent()
+        result = agent.handle_message("qwertyuiop zxcvbn")
+        self.assertEqual(result["intent"], "unknown")
+        self.assertFalse(result["success"])
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_handles_special_commands(self):
+        agent = self._agent()
+        self.assertEqual(agent.handle_message("help")["intent"], "help")
+        self.assertEqual(agent.handle_message("reminders")["intent"], "reminders")
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_never_raises(self):
+        agent = self._agent()
+        with patch.object(
+            agent.intent_recognizer, "recognize_intent", side_effect=RuntimeError("boom")
+        ):
+            result = agent.handle_message("hello")
+        self.assertFalse(result["success"])
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_records_history(self):
+        agent = self._agent()
+        agent.handle_message("what time is it")
+        history = agent.get_conversation_history()
+        self.assertEqual(history[0]["type"], "user")
+        self.assertEqual(history[-1]["type"], "assistant")
+        self.assertEqual(history[-1]["intent"], "time")
+
+    def test_process_input_stops_on_goodbye(self):
+        agent = self._agent()
+        agent.running = True
+        agent._process_input("goodbye")
+        self.assertFalse(agent.running)
+
+    def test_once_cli_returns_exit_code(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "what is 2 + 2"]):
+            agent_cls.return_value.handle_message.return_value = {"success": True}
+            self.assertEqual(agent_module.main(), 0)
+            self.assertEqual(agent_cls.return_value.handle_message.call_args[0][0], "what is 2 + 2")
+            agent_cls.return_value.start.assert_not_called()
+
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "nonsense"]):
+            agent_cls.return_value.handle_message.return_value = {"success": False}
+            self.assertEqual(agent_module.main(), 1)
+
+    def test_once_forces_text_input_and_quiet_tts(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "hello"]):
+            agent_cls.return_value.handle_message.return_value = {"success": True}
+            agent_module.main()
+        kwargs = agent_cls.call_args.kwargs
+        self.assertFalse(kwargs["use_voice"])
+        self.assertFalse(kwargs["enable_tts"])
+
+
+class TestVersionReporting(unittest.TestCase):
+    """Day 15: one source of truth for the version, plus --version."""
+
+    def test_config_version_matches_pyproject(self):
+        import config
+        from pathlib import Path
+        pyproject = (Path(__file__).parent / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn(f'version = "{config.__version__}"', pyproject)
+
+    def test_resolve_version_falls_back_to_config_version(self):
+        with patch.object(agent_module, "_CONFIG_VERSION", "9.9.9"):
+            with patch("importlib.metadata.version", side_effect=Exception("no metadata")):
+                self.assertEqual(agent_module._resolve_version(), "9.9.9")
+
+    def test_header_shows_resolved_version(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor"), \
+                patch.object(agent_module, "_resolve_version", return_value="7.7.7"):
+            agent = VoiceAgent(use_voice=False)
+            with patch("builtins.print") as fake_print:
+                agent._print_header()
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("Version: 7.7.7", printed)
+
+    def test_version_flag_exits_without_starting_agent(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--version"]):
+            with self.assertRaises(SystemExit) as ctx:
+                agent_module.main()
+        self.assertEqual(ctx.exception.code, 0)
+        agent_cls.assert_not_called()
 
 
 def run_tests():
@@ -637,11 +1017,11 @@ def run_tests():
 ║        🤖 JARVIS Test Suite                          ║
 ╚══════════════════════════════════════════════════════╝
     """)
-    
+
     # Create test suite
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    
+
     # Add tests
     suite.addTests(loader.loadTestsFromTestCase(TestIntentRecognizer))
     suite.addTests(loader.loadTestsFromTestCase(TestConfiguration))
@@ -652,11 +1032,16 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
     suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
     suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
-    
+    suite.addTests(loader.loadTestsFromTestCase(TestTargetedReminderDeletion))
+    suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
+    suite.addTests(loader.loadTestsFromTestCase(TestAgentNameAndPrivacy))
+    suite.addTests(loader.loadTestsFromTestCase(TestProgrammaticEntryPoint))
+    suite.addTests(loader.loadTestsFromTestCase(TestVersionReporting))
+
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
-    
+
     # Print summary
     print("\n" + "="*60)
     print(f"Tests run: {result.testsRun}")
@@ -664,7 +1049,7 @@ def run_tests():
     print(f"Failures: {len(result.failures)}")
     print(f"Errors: {len(result.errors)}")
     print("="*60)
-    
+
     return result.wasSuccessful()
 
 

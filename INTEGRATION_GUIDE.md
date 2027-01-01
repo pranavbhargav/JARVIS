@@ -20,6 +20,38 @@ agent.start()  # blocks until the user says goodbye / Ctrl-C / EOF
 In text mode no TTS engine is initialised unless `enable_tts=True`
 (or `--tts` on the CLI); replies are printed to the console.
 
+## Example 1b: One-shot, no loop (`handle_message`)
+
+`handle_message()` runs a single utterance through recognition, parameter
+extraction, execution and output, and returns a structured result — handy
+for chatbots, scripts and tests:
+
+```python
+from agent import VoiceAgent
+
+agent = VoiceAgent(use_voice=False)
+
+result = agent.handle_message("what is 6 * 7")
+# {'input': 'what is 6 * 7', 'intent': 'math', 'confidence': 1.0,
+#  'parameters': {'expression': '6*7'}, 'success': True}
+
+result = agent.handle_message("qwertyuiop")
+# {'intent': 'unknown', ..., 'success': False}
+```
+
+It never raises: errors are logged, spoken to the user, and reported as
+`success=False`. Special commands report `intent` `"help"` /
+`"reminders"`.
+
+The same path is available from the shell:
+
+```bash
+python agent.py --once "what is 6 * 7"   # prints the reply, exits 0
+python agent.py --once "nonsense"        # exits 1 when not understood
+```
+
+`--once` uses text input and no TTS unless `--tts` is passed.
+
 ## Example 2: Recognise intents without the loop
 
 ```python

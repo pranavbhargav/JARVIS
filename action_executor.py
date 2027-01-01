@@ -17,6 +17,7 @@ from urllib.parse import quote, quote_plus
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Callable, List
 from config import COMMANDS
+from storage import ReminderStore
 from enum import Enum
 
 # Setup logging
@@ -32,6 +33,7 @@ class ActionType(Enum):
     SET_REMINDER = "set_reminder"
     SHOW_REMINDERS = "show_reminders"
     CLEAR_REMINDERS = "clear_reminders"
+    DELETE_REMINDER = "delete_reminder"
     OPEN_APPLICATION = "open_application"
     SEARCH_WEB = "search_web"
     CALCULATE = "calculate"
@@ -41,7 +43,7 @@ class ActionType(Enum):
 
 class ActionExecutor:
     """Executes actions based on recognized intents with full error handling and logging"""
-    
+
     # Default joke collection
     DEFAULT_JOKES: List[str] = [
         "Why did the programmer quit his job? Because he didn't get arrays!",
@@ -50,7 +52,7 @@ class ActionExecutor:
         "Why was the computer cold? It left its Windows open!",
         "Why do Java developers never get lonely? They're always with their Object-Oriented friends!",
     ]
-    
+
     # Application command mappings per OS
     APP_COMMANDS: Dict[str, Dict[str, str]] = {
         "notepad": {
@@ -86,8 +88,14 @@ class ActionExecutor:
             "default": "vlc"
         }
     }
-    
-    def __init__(self, voice_output, commands: Optional[Dict[str, Any]] = None):
+
+    def __init__(
+        self,
+        voice_output,
+        commands: Optional[Dict[str, Any]] = None,
+        store: Optional[ReminderStore] = None,
+        storage_path: Optional[os.PathLike] = None,
+    ):
         """
         Initialize ActionExecutor
 
@@ -98,6 +106,13 @@ class ActionExecutor:
                 mapping is used as-is (shared ownership) — ``VoiceAgent``
                 passes its own table so custom commands registered on the
                 agent are visible here too.
+            store: Optional :class:`storage.ReminderStore` used to persist
+                reminders across sessions. When omitted (and
+                ``storage_path`` is not given) reminders are in-memory
+                only, which is the historical behaviour.
+            storage_path: Convenience shortcut: build a ``ReminderStore``
+                for this path. Pass ``""`` to force a disabled store.
+                Ignored when ``store`` is supplied.
         """
         self.voice_output = voice_output
         self.commands = commands if commands is not None else deepcopy(COMMANDS)
@@ -110,11 +125,22 @@ class ActionExecutor:
         # register_custom_handler / register_action_handler).
         self.custom_handlers: Dict[str, Callable] = {}
         self.action_handlers_by_name: Dict[str, Callable] = {}
-        self.reminders: List[Dict[str, Any]] = []
-        self._next_reminder_id = 1  # monotonic; never reused after deletion
+        if store is not None:
+            self.store: ReminderStore = store
+        elif storage_path is not None:
+            self.store = ReminderStore(storage_path) if storage_path != "" else ReminderStore(None)
+        else:
+            self.store = ReminderStore(None)
+        self.reminders: List[Dict[str, Any]] = self._load_reminders()
+        # Monotonic; never reused after deletion. Continues past the
+        # highest ID restored from disk so a restart cannot hand out an
+        # ID that is still in use.
+        self._next_reminder_id = (
+            max((r["id"] for r in self.reminders if isinstance(r.get("id"), int)), default=0) + 1
+        )
         self.jokes: List[str] = self.DEFAULT_JOKES.copy()
         self.action_count = 0  # Track number of actions executed
-        
+
         # Action handler mapping
         self.action_handlers: Dict[ActionType, Callable] = {
             ActionType.RESPOND: self._handle_response,
@@ -124,14 +150,39 @@ class ActionExecutor:
             ActionType.SET_REMINDER: self._handle_set_reminder,
             ActionType.SHOW_REMINDERS: self._handle_show_reminders,
             ActionType.CLEAR_REMINDERS: self._handle_clear_reminders,
+            ActionType.DELETE_REMINDER: self._handle_delete_reminder,
             ActionType.OPEN_APPLICATION: self._handle_open_app,
             ActionType.SEARCH_WEB: self._handle_search_web,
             ActionType.CALCULATE: self._handle_calculate,
             ActionType.TELL_JOKE: self._handle_tell_joke,
             ActionType.EXIT: self._handle_exit,
         }
-        
+
         logger.info("ActionExecutor initialized successfully")
+
+    def _load_reminders(self) -> List[Dict[str, Any]]:
+        """Restore persisted reminders, assigning IDs to any that lack one."""
+        loaded = self.store.load()
+        if not self.store.enabled or not loaded:
+            return loaded
+
+        highest = max(
+            (r["id"] for r in loaded if isinstance(r.get("id"), int)), default=0
+        )
+        next_id = highest + 1
+        for reminder in loaded:
+            if reminder.get("id") is None:
+                reminder["id"] = next_id
+                next_id += 1
+        logger.info(
+            f"Restored {len(loaded)} reminder(s) from {self.store.path}"
+        )
+        return loaded
+
+    def _persist_reminders(self) -> None:
+        """Write the current reminder list to the store (no-op if disabled)."""
+        if self.store.enabled:
+            self.store.save(self.reminders)
 
     def register_custom_handler(self, intent_name: str, handler: Callable) -> None:
         """Register a handler for one specific (custom) intent name.
@@ -160,11 +211,11 @@ class ActionExecutor:
     def execute(self, intent_name: str, parameters: Optional[Dict[str, Any]] = None) -> bool:
         """
         Execute action based on intent
-        
+
         Args:
             intent_name: Name of the intent to execute
             parameters: Optional parameters for the intent
-            
+
         Returns:
             True if execution was successful, False otherwise
         """
@@ -212,7 +263,7 @@ class ActionExecutor:
                 self.action_count += 1
                 logger.info(f"Action executed successfully: {intent_name} (Total: {self.action_count})")
                 return True
-            
+
             # Get and execute handler. Built-in handlers return True/False;
             # only successful actions are counted and reported as success
             # (previously every handler "succeeded", even unknown-app and
@@ -230,12 +281,12 @@ class ActionExecutor:
                 logger.error(f"No handler for action type: {action_type}")
                 self.voice_output.speak("I can't perform that action yet.")
                 return False
-                
+
         except Exception as e:
             logger.error(f"Error executing intent '{intent_name}': {e}", exc_info=True)
             self.voice_output.speak("An error occurred while performing that action.")
             return False
-    
+
     def _handle_response(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Handle simple text response"""
         try:
@@ -272,7 +323,7 @@ class ActionExecutor:
             logger.error(f"Error getting date: {e}")
             self.voice_output.speak("I couldn't get the current date.")
             return False
-    
+
     def _handle_get_weather(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Fetch and speak weather information"""
         # Import guarded separately: previously `import requests` sat in
@@ -324,7 +375,7 @@ class ActionExecutor:
             logger.error(f"Weather handling error: {e}")
             self.voice_output.speak("Sorry, I couldn't fetch weather information.")
             return False
-    
+
     def _handle_set_reminder(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Set a reminder"""
         try:
@@ -347,6 +398,7 @@ class ActionExecutor:
             self._next_reminder_id += 1
 
             self.reminders.append(reminder)
+            self._persist_reminders()
             response = random.choice(intent_config["responses"]).format(data=reminder_text)
             self.voice_output.speak(response)
             logger.info(f"Reminder set: {reminder_text} (ID: {reminder['id']})")
@@ -384,6 +436,7 @@ class ActionExecutor:
         try:
             count = len(self.reminders)
             self.reminders.clear()
+            self._persist_reminders()
             if count:
                 message = f"Cleared {count} reminder(s)."
             else:
@@ -399,7 +452,46 @@ class ActionExecutor:
             logger.error(f"Error clearing reminders: {e}")
             self.voice_output.speak("I couldn't clear the reminders.")
             return False
-    
+
+    def _handle_delete_reminder(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
+        """Delete one reminder by ID."""
+        try:
+            raw_id = (parameters or {}).get("reminder_id")
+            if raw_id is None:
+                self.voice_output.speak("Which reminder number would you like to delete?")
+                logger.warning("Targeted reminder deletion requested without an ID")
+                return False
+
+            try:
+                reminder_id = int(raw_id)
+            except (TypeError, ValueError):
+                self.voice_output.speak("I couldn't understand that reminder number.")
+                return False
+
+            # Snapshot the text before deleting so the confirmation can name it.
+            target = next(
+                (r for r in self.reminders if r.get("id") == reminder_id), None
+            )
+            if target is None:
+                self.voice_output.speak(f"I couldn't find reminder number {reminder_id}.")
+                logger.warning(f"Reminder {reminder_id} not found for deletion")
+                return False
+
+            self.clear_reminder_by_id(reminder_id)
+            message = f"Deleted reminder {reminder_id}: {target['text']}"
+            try:
+                message = random.choice(intent_config["responses"]).format(data=message)
+            except Exception:
+                pass  # fall back to the composed message
+            self.voice_output.speak(message)
+            logger.info(f"Deleted reminder {reminder_id}: {target['text']}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error deleting reminder: {e}")
+            self.voice_output.speak("I couldn't delete that reminder.")
+            return False
+
     def _handle_open_app(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Open an application"""
         app = None  # bound before try: except blocks below reference it
@@ -442,7 +534,7 @@ class ActionExecutor:
             logger.error(f"Error opening app '{app}': {e}")
             self.voice_output.speak(f"I couldn't open {app}.")
             return False
-    
+
     # Safe arithmetic: only numeric literals and + - * / // % ** with unary
     # signs are accepted, so no attribute access, calls or names can run.
     _BIN_OPS = {
@@ -538,7 +630,7 @@ class ActionExecutor:
             logger.error(f"Search error: {e}")
             self.voice_output.speak("I couldn't perform the search.")
             return False
-    
+
     def _handle_tell_joke(self, intent_config: Dict = None, parameters: Optional[Dict] = None) -> bool:
         """Tell a random joke"""
         try:
@@ -563,22 +655,22 @@ class ActionExecutor:
         except Exception as e:
             logger.error(f"Error during exit: {e}")
             return False
-    
+
     def get_reminders(self) -> List[Dict[str, Any]]:
         """
         Get list of all reminders
-        
+
         Returns:
             List of reminder dictionaries
         """
         logger.debug(f"Retrieved {len(self.reminders)} reminders")
         # Copy (list and dicts) so callers cannot mutate internal state.
         return [dict(reminder) for reminder in self.reminders]
-    
+
     def get_pending_reminders(self) -> List[Dict[str, Any]]:
         """
         Get reminders created in the last hour
-        
+
         Returns:
             List of recent reminder dictionaries
         """
@@ -590,28 +682,29 @@ class ActionExecutor:
             ]
             logger.debug(f"Found {len(pending)} pending reminders")
             return pending
-        
+
         except Exception as e:
             logger.error(f"Error getting pending reminders: {e}")
             return []
-    
+
     def clear_reminders(self) -> None:
         """Clear all reminders"""
         try:
             count = len(self.reminders)
             self.reminders.clear()
+            self._persist_reminders()
             logger.info(f"All reminders cleared ({count} total)")
-        
+
         except Exception as e:
             logger.error(f"Error clearing reminders: {e}")
-    
+
     def clear_reminder_by_id(self, reminder_id: int) -> bool:
         """
         Clear a specific reminder by ID
-        
+
         Args:
             reminder_id: ID of the reminder to clear
-            
+
         Returns:
             True if reminder was found and cleared, False otherwise
         """
@@ -619,34 +712,35 @@ class ActionExecutor:
             for i, reminder in enumerate(self.reminders):
                 if reminder.get("id") == reminder_id:
                     self.reminders.pop(i)
+                    self._persist_reminders()
                     logger.info(f"Reminder {reminder_id} cleared")
                     return True
-            
+
             logger.warning(f"Reminder with ID {reminder_id} not found")
             return False
-        
+
         except Exception as e:
             logger.error(f"Error clearing reminder by ID: {e}")
             return False
-    
+
     def add_custom_joke(self, joke: str) -> None:
         """
         Add a custom joke to the joke collection
-        
+
         Args:
             joke: Joke text to add
         """
         try:
             self.jokes.append(joke)
             logger.info(f"Custom joke added (Total jokes: {len(self.jokes)})")
-        
+
         except Exception as e:
             logger.error(f"Error adding custom joke: {e}")
-    
+
     def add_application_command(self, app_name: str, windows_cmd: str, default_cmd: str) -> None:
         """
         Add a custom application command
-        
+
         Args:
             app_name: Name of the application
             windows_cmd: Command for Windows systems
@@ -658,14 +752,14 @@ class ActionExecutor:
                 "default": default_cmd
             }
             logger.info(f"Application command added: {app_name}")
-        
+
         except Exception as e:
             logger.error(f"Error adding application command: {e}")
-    
+
     def get_action_statistics(self) -> Dict[str, Any]:
         """
         Get statistics about executed actions
-        
+
         Returns:
             Dictionary with action statistics
         """

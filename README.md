@@ -2,6 +2,7 @@
 
 [![Tests](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml/badge.svg)](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![Tested on](https://img.shields.io/badge/tested%20on-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-informational.svg)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 A Python voice assistant that turns spoken or typed commands into actions: it
@@ -20,8 +21,8 @@ layers on top and degrade to text mode automatically.
 
 | | |
 |---|---|
-| **Intent categories** | 13 (greeting, thanks, joke, time, date, weather, math, reminders, open app, web search, goodbye, …) |
-| **Test suite** | 63 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Intent categories** | 14 (greeting, thanks, joke, time, date, weather, math, reminders, delete reminder, open app, web search, goodbye, …) |
+| **Test suite** | 99 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -82,6 +83,7 @@ JARVIS/
 ├── nlp_engine.py           # NLP and intent recognition
 ├── voice_io.py             # Voice input/output handling
 ├── action_executor.py      # Action execution logic
+├── storage.py              # Optional reminder persistence (atomic JSON)
 ├── pyproject.toml          # Packaging (pip install . / `jarvis` command)
 ├── requirements.txt        # Runtime dependencies
 ├── setup_wizard.py         # Interactive setup wizard (optional)
@@ -163,15 +165,28 @@ python example2_text_mode.py
 python example3_custom_commands.py
 ```
 
+### One-Shot Mode (scripting)
+```bash
+python agent.py --once "what is 6 * 7"   # prints the reply, exits 0
+python agent.py --once "asdfgh"          # exits 1 when not understood
+python agent.py --version                # prints the version
+```
+Programmatically, `agent.handle_message("…")` returns
+`{'input', 'intent', 'confidence', 'parameters', 'success'}` and never
+raises. See [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
+
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 63 tests, no network or audio needed
+python -m unittest test_agent -v   # 99 tests, no network or audio needed
+ruff check .                       # lint (pip install ruff)
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
-(reminder text, search query, weather city, app names), reminder lifecycle,
+(reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number and persistence included),
 custom commands and handler isolation, weather failure paths, arithmetic
-evaluation and its safety guards, and the CLI entry point. CI runs the same commands daily
-(`.github/workflows/daily-ci.yml`).
+evaluation and its safety guards, the CLI/one-shot entry points, the configured
+agent name, log privacy, reminder persistence, and the weather path with and
+without the optional `requests` package installed. CI runs the same commands daily
+(`.github/workflows/daily-ci.yml`) on Python 3.9–3.13.
 
 ## Sample Session
 
@@ -242,14 +257,19 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 - "What's the weather?" and "What is the time?" are untouched — they still route to weather/time.
 
 ### 6. **Reminders**
+- Reminders are in memory by default; pass `--storage ~/.jarvis/reminders.json`
+  (or `VoiceAgent(storage_path=...)`) to keep them across sessions. Writes are
+  atomic and a corrupt file degrades to an empty list instead of crashing.
 - Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
   `show reminders`, `show me my reminders` (show); `clear reminders`,
-  `clear all reminders` (clear)
+  `clear all reminders` (clear); `delete reminder 2` / `delete the second reminder`
+  (delete one by number)
 - Examples:
   - "Remind me to buy groceries"
   - "Set a reminder for the meeting"
   - "Show me my reminders"
   - "Clear all reminders"
+  - "Delete reminder 2" (removes just reminder #2, by number or ordinal)
 
 ### 7. **Open Application**
 - Keywords: `open`, `launch`
@@ -273,6 +293,7 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 ### Special Commands
 - `help` or `?` - Show help information
 - `reminders` - Show all reminders
+- `python agent.py --text-mode --storage ~/.jarvis/reminders.json` - Keep reminders between runs
 
 ## Usage Examples
 

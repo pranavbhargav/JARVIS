@@ -9,7 +9,7 @@ from agent import VoiceAgent
 def main():
     # Create agent in text mode
     agent = VoiceAgent(name="JARVIS", use_voice=False)
-    
+
     # Start the agent
     agent.start()
 

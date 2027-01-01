@@ -68,7 +68,7 @@ def extract_math_expression(text: str) -> Optional[str]:
 
 class IntentRecognizer:
     """Recognizes user intent from text input using NLP techniques"""
-    
+
     def __init__(self, commands: Optional[Dict[str, Any]] = None):
         """Initialize intent recognizer.
 
@@ -83,7 +83,7 @@ class IntentRecognizer:
         """
         self.commands = commands if commands is not None else deepcopy(COMMANDS)
         logger.info(f"IntentRecognizer initialized with {len(self.commands)} commands")
-    
+
     def extract_entities(self, text: str) -> Dict[str, List[str]]:
         """Extract entities from user text"""
         try:
@@ -99,7 +99,7 @@ class IntentRecognizer:
         except Exception as e:
             logger.error(f"Error extracting entities: {e}")
             return {}
-    
+
     # Alias phrase -> canonical app name. Canonical names must stay in
     # sync with ActionExecutor.APP_COMMANDS keys: every name returned
     # here must be openable there. ("browser"/"python"/"git" were removed
@@ -139,7 +139,7 @@ class IntentRecognizer:
             if canonical not in found:
                 found.append(canonical)
         return found
-    
+
     def _extract_time_refs(self, text: str) -> List[str]:
         """Extract time references from text"""
         time_patterns = [
@@ -152,7 +152,7 @@ class IntentRecognizer:
         for pattern in time_patterns:
             matches.extend(re.findall(pattern, text, re.IGNORECASE))
         return matches
-    
+
     def _extract_emails(self, text: str) -> List[str]:
         """Extract email addresses from text"""
         # NOTE: character class is [A-Za-z], not [A-Z|a-z] — the old
@@ -160,16 +160,16 @@ class IntentRecognizer:
         # addresses like "a@b.c|d".
         email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
         return re.findall(email_pattern, text)
-    
+
     def _extract_urls(self, text: str) -> List[str]:
         """Extract URLs from text"""
         url_pattern = r'http[s]?://(?:[a-zA-Z]|[0-9]|[$-_@.&+]|[!*\(\),]|(?:%[0-9a-fA-F][0-9a-fA-F]))+'
         return re.findall(url_pattern, text)
-    
+
     def recognize_intent(self, user_text: str) -> Tuple[Optional[str], float, Dict[str, Any]]:
         """
         Recognize user intent from text
-        
+
         Returns:
             Tuple of (intent_name, confidence, entities)
         """
@@ -222,54 +222,54 @@ class IntentRecognizer:
                     best_intent = intent_name
                     best_specificity = specificity
                     best_position = position
-            
+
             if best_confidence >= CONFIDENCE_THRESHOLD:
                 logger.info(
                     f"Intent recognized: {best_intent} "
                     f"(confidence: {best_confidence:.2f}, specificity: {best_specificity})"
                 )
                 return best_intent, best_confidence, self.extract_entities(user_text_normalized)
-            
+
             logger.warning(
                 f"No intent recognized above threshold. "
                 f"Best: {best_intent} ({best_confidence:.2f})"
             )
             return None, 0.0, {}
-        
+
         except Exception as e:
             logger.error(f"Error recognizing intent: {e}", exc_info=True)
             return None, 0.0, {}
-    
+
     def _calculate_intent_confidence(self, text: str, keywords: List[str]) -> float:
         """Calculate confidence score for matching keywords"""
         try:
             max_similarity = 0.0
             text_lower = text.lower()
             text_tokens = set(re.findall(r"\w+", text_lower))
-            
+
             for keyword in keywords:
                 keyword_lower = keyword.lower()
                 keyword_tokens = set(re.findall(r"\w+", keyword_lower))
-                
+
                 # String similarity
                 string_similarity = SequenceMatcher(None, text_lower, keyword_lower).ratio()
-                
+
                 # Token similarity
                 token_similarity = 0.0
                 if keyword_tokens:
                     shared_tokens = text_tokens.intersection(keyword_tokens)
                     token_similarity = len(shared_tokens) / len(keyword_tokens)
-                
+
                 # Combine both
                 similarity = max(string_similarity, token_similarity)
                 max_similarity = max(max_similarity, similarity)
-            
+
             return max_similarity
-        
+
         except Exception as e:
             logger.error(f"Error calculating confidence: {e}")
             return 0.0
-    
+
     def _first_match_position(self, text: str, keywords: List[str]) -> Optional[int]:
         """Return the earliest character offset where any keyword matches
         as a whole phrase, or None if no keyword matches exactly."""
@@ -286,19 +286,19 @@ class IntentRecognizer:
         try:
             specificity = 0
             text_lower = text.lower()
-            
+
             for keyword in keywords:
                 keyword_lower = keyword.lower()
                 # Use word boundaries for exact keyword matching
                 if re.search(rf"\b{re.escape(keyword_lower)}\b", text_lower):
                     specificity += len(keyword_lower.split())
-            
+
             return specificity
-        
+
         except Exception as e:
             logger.error(f"Error calculating specificity: {e}")
             return 0
-    
+
     # Trigger phrases for parameter extraction, longest-first so multi-word
     # triggers (e.g. "remind me to") are consumed whole instead of leaving
     # leftover filler words ("me to ...") in the extracted text.
@@ -312,6 +312,13 @@ class IntentRecognizer:
         "find information about", "find information on", "search",
         "find", "lookup",
     ]
+    # Spoken ordinals/cardinals accepted when selecting a reminder by ID.
+    _NUMBER_WORDS = {
+        "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+        "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    }
     # Trailing words that are not part of a place name.
     _WEATHER_FILLER = {
         "today", "now", "right", "please", "currently", "tomorrow",
@@ -333,19 +340,19 @@ class IntentRecognizer:
         try:
             params = {}
             user_text_lower = user_text.lower()
-            
+
             if intent_name == "open_app":
                 entities = self.extract_entities(user_text_lower)
                 if entities.get("app_names"):
                     params["app"] = entities["app_names"][0]
                     logger.debug(f"Extracted app parameter: {params['app']}")
-            
+
             elif intent_name == "reminder":
                 reminder_text = self._extract_after_trigger(user_text, self._REMINDER_TRIGGERS)
                 if reminder_text:
                     params["reminder_text"] = reminder_text
                     logger.debug(f"Extracted reminder: {params['reminder_text']}")
-            
+
             elif intent_name == "search":
                 query = self._extract_after_trigger(user_text, self._SEARCH_TRIGGERS)
                 if query:
@@ -363,13 +370,34 @@ class IntentRecognizer:
                 if expression:
                     params["expression"] = expression
                     logger.debug(f"Extracted math expression: {expression}")
-            
+
+            elif intent_name == "delete_reminder":
+                reminder_id = self._extract_reminder_id(user_text)
+                if reminder_id is not None:
+                    params["reminder_id"] = reminder_id
+                    logger.debug(f"Extracted reminder ID: {reminder_id}")
+
             return params
-        
+
         except Exception as e:
             logger.error(f"Error extracting parameters: {e}")
             return {}
-    
+
+    def _extract_reminder_id(self, text: str) -> Optional[int]:
+        """Extract a reminder ID from a targeted-deletion request.
+
+        Accepts digits ("delete reminder 3", "delete reminder #3",
+        "remove reminder number 3") and spoken numbers/ordinals
+        ("delete the second reminder"). Returns None when no ID is given.
+        """
+        match = re.search(r"(?:#|number\s*)?\b(\d+)\b", text, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        for word, value in self._NUMBER_WORDS.items():
+            if re.search(rf"\b{word}\b", text, re.IGNORECASE):
+                return value
+        return None
+
     def _extract_weather_location(self, text: str) -> Optional[str]:
         """Extract an optional place name from a weather request.
 
@@ -396,7 +424,7 @@ class IntentRecognizer:
     def get_supported_intents(self) -> List[str]:
         """Get list of all supported intents"""
         return list(self.commands.keys())
-    
+
     def get_intent_info(self, intent_name: str) -> Optional[Dict[str, Any]]:
         """Get detailed information about a specific intent"""
         if intent_name in self.commands:

@@ -21,6 +21,9 @@ dependencies = [
 # agent auto-falls back to text mode at runtime.
 voice = ["PyAudio>=0.2.13"]
 
+# Development tooling (linting runs in CI).
+dev = ["ruff>=0.6.0"]
+
 [project.scripts]
 jarvis = "agent:main"
 
@@ -33,4 +36,18 @@ py-modules = [
     "config",
     "nlp_engine",
     "voice_io",
+    "storage",
 ]
+
+# Lint configuration (CI runs `ruff check .` after `pip install ruff`).
+# The floor is "correctness and hygiene", not style churn: the codebase
+# is deliberately whitespace-formatted by hand, so no formatter is
+# enforced. UP006/UP035 are excluded because the modules use
+# typing.Dict/List/tuple-style annotations for Python 3.9 compatibility
+# and consistency with the existing signatures.
+[tool.ruff]
+line-length = 120
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
