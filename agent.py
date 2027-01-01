@@ -247,48 +247,89 @@ class VoiceAgent:
     
     def _process_input(self, user_input: str) -> None:
         """Process user input and execute the voice assistant response"""
+        result = self.handle_message(user_input)
+        # Handle exit
+        if result.get("intent") == "goodbye":
+            logger.info("Goodbye intent received - shutting down")
+            self.running = False
+
+    def handle_message(self, user_input: str) -> Dict[str, Any]:
+        """Process a single utterance and return a structured result.
+
+        This is the programmatic entry point behind the interactive loop
+        and ``--once``: it recognises the intent, extracts parameters,
+        executes the action and speaks/prints the reply, then reports
+        what happened.
+
+        Args:
+            user_input: The utterance to handle.
+
+        Returns:
+            A dict with ``input``, ``intent`` (name, or a pseudo-intent
+            such as ``"help"``/``"reminders"``/``"unknown"``),
+            ``confidence``, ``parameters`` and ``success``. Never raises:
+            errors are logged, reported to the user and returned as
+            ``success=False``.
+        """
+        result: Dict[str, Any] = {
+            "input": user_input,
+            "intent": None,
+            "confidence": 0.0,
+            "parameters": {},
+            "success": False,
+        }
         try:
-            normalized = user_input.lower().strip()
-            
+            normalized = (user_input or "").lower().strip()
+
             # Store in conversation history
             self.conversation_history.append({
                 "type": "user",
                 "content": user_input,
                 "timestamp": self._get_timestamp()
             })
-            
+
             # Handle special commands
             if normalized in ["help", "?", "what can you do", "list commands"]:
                 self._show_help()
-                return
-            
+                result["intent"] = "help"
+                result["success"] = True
+                return result
+
             if normalized in ["reminders", "show reminders", "list reminders"]:
                 self._show_reminders()
-                return
-            
+                result["intent"] = "reminders"
+                result["success"] = True
+                return result
+
             # Recognize intent
             logger.debug(f"Recognizing intent for: {user_input}")
             intent_name, confidence, entities = self.intent_recognizer.recognize_intent(user_input)
-            
+
             if intent_name is None:
                 logger.warning(f"Intent not recognized for: {user_input}")
                 print("⚠️  Intent not recognized")
                 self.voice_output.speak("Sorry, I didn't understand that. Could you please rephrase?")
-                return
-            
+                result["intent"] = "unknown"
+                return result
+
+            result["intent"] = intent_name
+            result["confidence"] = confidence
+
             logger.info(f"Intent recognized: {intent_name} (confidence: {confidence:.2f})")
             print(f"✅ Intent: {intent_name} (confidence: {confidence:.2f})")
-            
+
             # Extract parameters
             parameters = self.intent_recognizer.extract_parameters(user_input, intent_name)
             logger.debug(f"Extracted parameters: {parameters}")
-            
+            result["parameters"] = parameters
+
             # Execute action
             success = self.action_executor.execute(intent_name, parameters)
-            
+            result["success"] = bool(success)
+
             if success:
                 logger.info(f"Action executed successfully: {intent_name}")
-            
+
             # Store response in history
             self.conversation_history.append({
                 "type": "assistant",
@@ -296,17 +337,15 @@ class VoiceAgent:
                 "confidence": confidence,
                 "timestamp": self._get_timestamp()
             })
-            
-            # Handle exit
-            if intent_name == "goodbye":
-                logger.info("Goodbye intent received - shutting down")
-                self.running = False
-        
+
+            return result
+
         except Exception as e:
             logger.error(f"Error processing input: {e}", exc_info=True)
             print(f"❌ Error: {e}")
             self.voice_output.speak("An error occurred while processing your request.")
-    
+            return result
+
     def _show_reminders(self) -> None:
         """Show all reminders"""
         try:
@@ -384,6 +423,13 @@ Examples:
         help="Agent name (default: JARVIS)"
     )
     parser.add_argument(
+        "--once",
+        metavar="TEXT",
+        default=None,
+        help="Handle a single utterance, print the reply and exit "
+             "(no REPL; implies text input)"
+    )
+    parser.add_argument(
         "--storage",
         default=None,
         help="Persist reminders to this JSON file (e.g. "
@@ -406,7 +452,8 @@ Examples:
     # --no-tts forces it off either way.
     if args.no_tts:
         enable_tts = False
-    elif args.text_mode:
+    elif args.text_mode or args.once:
+        # --once is console-oriented like text mode: speech only on --tts.
         enable_tts = args.tts
     else:
         enable_tts = True
@@ -415,12 +462,25 @@ Examples:
     logger.info(f"Creating agent: {args.name}")
     agent = VoiceAgent(
         name=args.name,
-        use_voice=not args.text_mode,
+        use_voice=not (args.text_mode or args.once),
         enable_tts=enable_tts,
         storage_path=args.storage,
     )
+
+    if args.once is not None:
+        # One-shot mode: no REPL, exit 0 on success and 1 when the
+        # utterance was not understood / the action failed.
+        try:
+            result = agent.handle_message(args.once)
+        finally:
+            close = getattr(agent.voice_output, "close", None)
+            if callable(close):
+                close()
+        return 0 if result.get("success") else 1
+
     agent.start()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

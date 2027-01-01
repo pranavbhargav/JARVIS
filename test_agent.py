@@ -856,6 +856,91 @@ class TestAgentNameAndPrivacy(unittest.TestCase):
         self.assertTrue(any("my private query" in m for m in debug_messages))
 
 
+class TestProgrammaticEntryPoint(unittest.TestCase):
+    """Day 12: handle_message() + the --once CLI flag."""
+
+    def _agent(self, **kwargs):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor") as executor_cls:
+            agent = VoiceAgent(use_voice=False, **kwargs)
+        executor_cls.return_value.execute.return_value = True
+        return agent
+
+    def test_handle_message_reports_intent_parameters_and_success(self):
+        agent = self._agent()
+        result = agent.handle_message("what is 6 * 7")
+        self.assertEqual(result["intent"], "math")
+        self.assertEqual(result["parameters"].get("expression"), "6*7")
+        self.assertTrue(result["success"])
+        self.assertGreater(result["confidence"], 0.5)
+        self.assertEqual(result["input"], "what is 6 * 7")
+
+    def test_handle_message_reports_failure_when_action_fails(self):
+        agent = self._agent()
+        agent.action_executor.execute.return_value = False
+        result = agent.handle_message("what time is it")
+        self.assertEqual(result["intent"], "time")
+        self.assertFalse(result["success"])
+
+    def test_handle_message_marks_unrecognised_input(self):
+        agent = self._agent()
+        result = agent.handle_message("qwertyuiop zxcvbn")
+        self.assertEqual(result["intent"], "unknown")
+        self.assertFalse(result["success"])
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_handles_special_commands(self):
+        agent = self._agent()
+        self.assertEqual(agent.handle_message("help")["intent"], "help")
+        self.assertEqual(agent.handle_message("reminders")["intent"], "reminders")
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_never_raises(self):
+        agent = self._agent()
+        with patch.object(
+            agent.intent_recognizer, "recognize_intent", side_effect=RuntimeError("boom")
+        ):
+            result = agent.handle_message("hello")
+        self.assertFalse(result["success"])
+        agent.action_executor.execute.assert_not_called()
+
+    def test_handle_message_records_history(self):
+        agent = self._agent()
+        agent.handle_message("what time is it")
+        history = agent.get_conversation_history()
+        self.assertEqual(history[0]["type"], "user")
+        self.assertEqual(history[-1]["type"], "assistant")
+        self.assertEqual(history[-1]["intent"], "time")
+
+    def test_process_input_stops_on_goodbye(self):
+        agent = self._agent()
+        agent.running = True
+        agent._process_input("goodbye")
+        self.assertFalse(agent.running)
+
+    def test_once_cli_returns_exit_code(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "what is 2 + 2"]):
+            agent_cls.return_value.handle_message.return_value = {"success": True}
+            self.assertEqual(agent_module.main(), 0)
+            self.assertEqual(agent_cls.return_value.handle_message.call_args[0][0], "what is 2 + 2")
+            agent_cls.return_value.start.assert_not_called()
+
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "nonsense"]):
+            agent_cls.return_value.handle_message.return_value = {"success": False}
+            self.assertEqual(agent_module.main(), 1)
+
+    def test_once_forces_text_input_and_quiet_tts(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--once", "hello"]):
+            agent_cls.return_value.handle_message.return_value = {"success": True}
+            agent_module.main()
+        kwargs = agent_cls.call_args.kwargs
+        self.assertFalse(kwargs["use_voice"])
+        self.assertFalse(kwargs["enable_tts"])
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -881,6 +966,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestTargetedReminderDeletion))
     suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
     suite.addTests(loader.loadTestsFromTestCase(TestAgentNameAndPrivacy))
+    suite.addTests(loader.loadTestsFromTestCase(TestProgrammaticEntryPoint))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
