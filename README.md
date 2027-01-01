@@ -1,6 +1,37 @@
-# 🤖 JARVIS - Voice Agent with NLP
+# 🤖 JARVIS — Voice Agent with NLP
 
-A sophisticated Python-based voice agent that understands natural language commands and executes actions accordingly. JARVIS combines speech recognition, natural language processing, and text-to-speech capabilities.
+[![Tests](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml/badge.svg)](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+A Python voice assistant that turns spoken or typed commands into actions: it
+recognises intent, extracts parameters (app name, reminder text, search query,
+city), and replies through text-to-speech or the console.
+
+**How the understanding works:** intent recognition is **deterministic and
+rule-based** — keyword/phrase matching with word-boundary checks, a
+token-overlap and fuzzy string-similarity scorer, plus tie-breaking by phrase
+specificity and match position. There is no trained model, no model download
+and no API key: the same input always produces the same intent, which makes the
+behaviour easy to reason about, test and debug. Voice input/output are optional
+layers on top and degrade to text mode automatically.
+
+### At a glance
+
+| | |
+|---|---|
+| **Intent categories** | 12 (greeting, thanks, joke, time, date, weather, reminders, open app, web search, goodbye, …) |
+| **Test suite** | 57 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
+| **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
+| **Packaging** | `pip install .` → `jarvis` console command |
+
+### Contents
+
+[Features](#features) · [Architecture](#architecture) · [Installation](#installation) ·
+[Quick Start](#quick-start) · [Supported Commands](#supported-commands) ·
+[Usage Examples](#usage-examples) · [API Reference](#api-reference) ·
+[Troubleshooting](#troubleshooting) · [Privacy & Data Flow](#privacy--data-flow)
 
 ## Features
 
@@ -130,6 +161,37 @@ python example2_text_mode.py
 
 # With custom commands
 python example3_custom_commands.py
+```
+
+### Run the Tests
+```bash
+python -m unittest test_agent -v   # 57 tests, no network or audio needed
+```
+The suite covers intent recognition and tie-breaking, parameter extraction
+(reminder text, search query, weather city, app names), reminder lifecycle,
+custom commands and handler isolation, weather failure paths, and the CLI
+entry point. CI runs the same commands daily
+(`.github/workflows/daily-ci.yml`).
+
+## Sample Session
+
+```text
+$ python agent.py --text-mode
+🤖 JARVIS Voice Assistant Started
+Mode: Text 📝
+
+You: what time is it
+JARVIS: The current time is 18:04
+
+You: remind me to call mom at 5pm
+JARVIS: Reminder set: call mom at 5pm
+
+You: show me my reminders
+JARVIS: You have 1 reminder:
+  1. call mom at 5pm
+
+You: what's the weather in New Delhi?
+JARVIS: The weather information is New Delhi: ☀️ +21°C
 ```
 
 ## Supported Commands
