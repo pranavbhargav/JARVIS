@@ -48,17 +48,44 @@ class IntentRecognizer:
             logger.error(f"Error extracting entities: {e}")
             return {}
     
+    # Alias phrase -> canonical app name. Canonical names must stay in
+    # sync with ActionExecutor.APP_COMMANDS keys: every name returned
+    # here must be openable there. ("browser"/"python"/"git" were removed
+    # — the executor has no command for them, so they were recognised
+    # and then guaranteed to fail with "I don't know how to open…".)
+    _APP_ALIASES = {
+        "notepad": "notepad",
+        "calculator": "calculator",
+        "chrome": "chrome",
+        "firefox": "firefox",
+        "vscode": "vscode",
+        "visual studio code": "vscode",
+        "vs code": "vscode",
+        "terminal": "terminal",
+        "spotify": "spotify",
+        "vlc": "vlc",
+    }
+
     def _extract_app_names(self, text: str) -> List[str]:
-        """Extract application names from text"""
-        common_apps = [
-            "notepad", "calculator", "browser", "chrome", "firefox",
-            "vscode", "spotify", "vlc", "terminal", "python", "git"
-        ]
-        found = []
+        """Extract application names from text, in utterance order.
+
+        Matches whole words/phrases only (word boundaries), so
+        "github" does not match "git" and "digital" does not either.
+        Results are ordered by where they appear in the text, not by
+        list order, and de-duplicated.
+        """
         text_lower = text.lower()
-        for app in common_apps:
-            if app in text_lower:
-                found.append(app)
+        matches = []
+        for alias, canonical in self._APP_ALIASES.items():
+            match = re.search(rf"\b{re.escape(alias)}\b", text_lower)
+            if match:
+                matches.append((match.start(), canonical))
+        matches.sort(key=lambda item: item[0])
+
+        found = []
+        for _, canonical in matches:
+            if canonical not in found:
+                found.append(canonical)
         return found
     
     def _extract_time_refs(self, text: str) -> List[str]:
@@ -76,7 +103,10 @@ class IntentRecognizer:
     
     def _extract_emails(self, text: str) -> List[str]:
         """Extract email addresses from text"""
-        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b'
+        # NOTE: character class is [A-Za-z], not [A-Z|a-z] — the old
+        # pattern treated "|" as a literal TLD character and matched
+        # addresses like "a@b.c|d".
+        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
         return re.findall(email_pattern, text)
     
     def _extract_urls(self, text: str) -> List[str]:

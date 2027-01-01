@@ -368,6 +368,46 @@ class TestHonestExecution(unittest.TestCase):
         )
 
 
+class TestAppEntities(unittest.TestCase):
+    """Day 5: whole-word app matching, utterance order, aligned app lists"""
+
+    def setUp(self):
+        self.recognizer = IntentRecognizer()
+
+    def test_substring_of_word_is_not_an_app(self):
+        # "git" inside "github"/"digital" used to be extracted as an app
+        self.assertEqual(self.recognizer._extract_app_names("open github"), [])
+        self.assertEqual(self.recognizer._extract_app_names("open digital marketing"), [])
+
+    def test_apps_are_returned_in_utterance_order(self):
+        self.assertEqual(
+            self.recognizer._extract_app_names("open firefox and chrome"),
+            ["firefox", "chrome"],
+        )
+        params = self.recognizer.extract_parameters("open firefox and chrome", "open_app")
+        self.assertEqual(params["app"], "firefox")
+
+    def test_vscode_aliases(self):
+        for text in ("open vscode", "open visual studio code", "open vs code"):
+            self.assertEqual(self.recognizer._extract_app_names(text), ["vscode"], text)
+
+    def test_extracted_apps_are_all_openable(self):
+        # Extractor and executor lists used to disagree (browser/python/git
+        # extracted but not openable).
+        self.assertLessEqual(
+            set(IntentRecognizer._APP_ALIASES.values()),
+            set(ActionExecutor.APP_COMMANDS),
+        )
+        for text in ("open browser", "open python"):
+            self.assertEqual(self.recognizer._extract_app_names(text), [], text)
+
+    def test_email_regex_rejects_pipe_in_tld(self):
+        entities = self.recognizer.extract_entities("mail a@b.c|d")
+        self.assertEqual(entities["email_addresses"], [])
+        entities = self.recognizer.extract_entities("mail a@b.com")
+        self.assertEqual(entities["email_addresses"], ["a@b.com"])
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -388,6 +428,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestExecutorIsolation))
     suite.addTests(loader.loadTestsFromTestCase(TestReminders))
     suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
+    suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

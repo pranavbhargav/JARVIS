@@ -4,7 +4,7 @@ One real improvement batch per day: code change + tests passing + commit
 and push on the same day. This file is updated in the same commit as the
 change it describes (no empty/streak-only commits).
 
-**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 4 of 8 batches complete** (Days 2–4 completed ahead of schedule in the same session; the calendar streak continues with the next daily session)
+**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 5 of 8 batches complete** (Days 2–5 completed ahead of schedule in the same session; the calendar streak continues with the next daily session)
 
 | Day | Date & time (UTC) | Change | Tests |
 |-----|------|--------|-------|
@@ -12,6 +12,7 @@ change it describes (no empty/streak-only commits).
 | 2 | 2027-01-01 16:28 UTC (ahead) | Intent scoring: removed hijacker keywords from `config.py` (bare `today` from date — “is it raining today?” scored 1.0 for *date*; bare `start` from open_app — “start the meeting” routed to opening an app) and added phrase keywords (`what is the date`, `today's date`, `search for`, `find information about`, `what's the weather`, `tell me the time`, …). Tie-breaks in `nlp_engine.recognize_intent` are now confidence → specificity → earliest match position, so “search for time in python” is *search*, not *time*. README command lists updated to match. | 30 tests pass (8 new negative/phrase recognition tests) |
 | 3 | 2027-01-01 16:29 UTC (ahead) | Reminders end-to-end: new `show_reminders` and `clear_reminders` intents/actions (the help text promised clear, but no path could reach it; “show me my reminders” previously *created* a phantom reminder reading “Reminder set: Reminder set”). `_handle_set_reminder` now stores nothing and asks what to remind about when no text is given. Reminder IDs come from a monotonic counter instead of `len+1` (which reused IDs after deletions). `get_reminders()` returns copies so callers can't mutate internal state. README updated. | 36 tests pass (6 new reminder tests) |
 | 4 | 2027-01-01 16:48 UTC / 22:18 IST (ahead) | Honest execution results: every built-in handler now returns `True`/`False`, and `execute()` only counts/logs success on `True` (unknown app, missing query/text, and failed weather previously returned `True` and inflated `action_count`). `_handle_search_web` checks `webbrowser.open()`'s result instead of always announcing success. `_handle_open_app` binds `app` before the `try` (except blocks referenced a possibly-unbound variable) and `execute()` normalizes non-dict parameters. `_handle_get_weather` guards the lazy `requests` import separately so a missing package no longer raises `UnboundLocalError` from the `except` clause. | 42 tests pass (6 new execution-result tests) |
+| 5 | 2027-01-01 16:48 UTC / 22:18 IST (ahead) | App entities: `_extract_app_names` now matches whole words/phrases in utterance order (was substring: “github”/“digital” extracted app *git*; “open firefox and chrome” opened chrome due to list order). Extractor app set aligned with `ActionExecutor.APP_COMMANDS` keys — `browser`/`python`/`git` removed since the executor cannot open them; `visual studio code`/`vs code` alias to `vscode`. Email regex fixed: `[A-Z|a-z]` (literal pipe in TLD) → `[A-Za-z]`. | 47 tests pass (5 new app-entity tests) |
 
 ## How the streak is maintained
 
@@ -35,7 +36,7 @@ change it describes (no empty/streak-only commits).
   failed actions; check `webbrowser.open()` result; fix exception-masking
   in `_handle_open_app` (possibly unbound `app`) and `_handle_get_weather`
   (lazy `requests` import inside `try`).
-- [ ] **Day 5 — App entities:** word-boundary app matching in
+- [x] **Day 5 — App entities:** word-boundary app matching in
   `nlp_engine._extract_app_names` (“github” ≠ “git”), align extractor and
   executor app lists, utterance-order selection, fix email regex `[A-Z|a-z]`.
 - [ ] **Day 6 — Voice I/O:** catch `sr.WaitTimeoutError` quietly, adjust
