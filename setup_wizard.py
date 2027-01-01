@@ -23,8 +23,8 @@ def check_python_version():
     version = sys.version_info
     print(f"Python {version.major}.{version.minor}.{version.micro}")
     
-    if version.major < 3 or (version.major == 3 and version.minor < 7):
-        print("❌ Python 3.7+ is required!")
+    if version.major < 3 or (version.major == 3 and version.minor < 9):
+        print("❌ Python 3.9+ is required! (see pyproject.toml)")
         return False
     
     print("✅ Python version OK")
@@ -49,45 +49,6 @@ def install_requirements():
         print("❌ Failed to install dependencies")
         return False
 
-
-def download_spacy_models():
-    """Download spaCy language models"""
-    print_header("Optional: Download spaCy Models")
-    
-    response = input("Download spaCy English model? (y/n): ").strip().lower()
-    
-    if response == 'y':
-        try:
-            subprocess.check_call(
-                [sys.executable, "-m", "spacy", "download", "en_core_web_sm"]
-            )
-            print("✅ spaCy model downloaded")
-            return True
-        except subprocess.CalledProcessError:
-            print("⚠️ Failed to download spaCy model (optional)")
-            return False
-    
-    return True
-
-
-def download_nltk_data():
-    """Download NLTK data"""
-    print_header("Optional: Download NLTK Data")
-    
-    response = input("Download NLTK data? (y/n): ").strip().lower()
-    
-    if response == 'y':
-        try:
-            import nltk
-            nltk.download('punkt')
-            nltk.download('averaged_perceptron_tagger')
-            print("✅ NLTK data downloaded")
-            return True
-        except Exception as e:
-            print(f"⚠️ Failed to download NLTK data (optional): {e}")
-            return False
-    
-    return True
 
 
 def test_microphone():
@@ -209,9 +170,8 @@ def main():
         print("   pip install -r requirements.txt")
         return False
     
-    # Optional installations
-    download_spacy_models()
-    download_nltk_data()
+    # (spaCy/NLTK model downloads were removed: the runtime uses
+    # neither library — see requirements.txt, Day 7 cleanup.)
     
     # Optional tests
     test_microphone()

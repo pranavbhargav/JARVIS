@@ -4,7 +4,7 @@ One real improvement batch per day: code change + tests passing + commit
 and push on the same day. This file is updated in the same commit as the
 change it describes (no empty/streak-only commits).
 
-**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 6 of 8 batches complete** (Days 2–6 completed ahead of schedule in the same session; the calendar streak continues with the next daily session)
+**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 7 of 8 batches complete** (Days 2–7 completed ahead of schedule in the same session; the calendar streak continues with the next daily session)
 
 | Day | Date & time (UTC) | Change | Tests |
 |-----|------|--------|-------|
@@ -14,6 +14,7 @@ change it describes (no empty/streak-only commits).
 | 4 | 2027-01-01 16:48 UTC / 22:18 IST (ahead) | Honest execution results: every built-in handler now returns `True`/`False`, and `execute()` only counts/logs success on `True` (unknown app, missing query/text, and failed weather previously returned `True` and inflated `action_count`). `_handle_search_web` checks `webbrowser.open()`'s result instead of always announcing success. `_handle_open_app` binds `app` before the `try` (except blocks referenced a possibly-unbound variable) and `execute()` normalizes non-dict parameters. `_handle_get_weather` guards the lazy `requests` import separately so a missing package no longer raises `UnboundLocalError` from the `except` clause. | 42 tests pass (6 new execution-result tests) |
 | 5 | 2027-01-01 16:48 UTC / 22:18 IST (ahead) | App entities: `_extract_app_names` now matches whole words/phrases in utterance order (was substring: “github”/“digital” extracted app *git*; “open firefox and chrome” opened chrome due to list order). Extractor app set aligned with `ActionExecutor.APP_COMMANDS` keys — `browser`/`python`/`git` removed since the executor cannot open them; `visual studio code`/`vs code` alias to `vscode`. Email regex fixed: `[A-Z|a-z]` (literal pipe in TLD) → `[A-Za-z]`. | 47 tests pass (5 new app-entity tests) |
 | 6 | 2027-01-01 16:50 UTC / 22:20 IST (ahead) | Voice I/O: `listen()` catches `sr.WaitTimeoutError` quietly (routine silence no longer logs a traceback) via a single guarded handler instead of `except sr.…` clauses that could mask errors when `sr` is None; ambient-noise calibration now runs once per session instead of before every utterance. `speak_async()` actually speaks (locked worker thread; previously it queued `say()` with no run loop so nothing was ever said) and returns the thread. `VoiceOutput.close()`/context-manager added and called from `VoiceAgent.start()`'s finally block. Text mode no longer initializes TTS at all (`enable_tts` defaults to `use_voice`; `--tts`/`--no-tts` CLI flags; verified no pyttsx3 warning in `--text-mode`). | 53 tests pass (6 new voice-I/O tests with mocked sr/pyttsx3) |
+| 7 | 2027-01-01 16:51 UTC / 22:21 IST (ahead) | Packaging/deps: added `pyproject.toml` (project metadata, `>=3.9`, version floors instead of 2023 exact pins, `[voice]` extra for PyAudio, `jarvis` console entry point, flat-module packaging) and trimmed `requirements.txt` to what the runtime actually imports (removed unused `nltk`/`python-dotenv`; documented that PyAudio is required for mic input despite being optional to install). Renamed the interactive `setup.py` wizard to `setup_wizard.py` (it shadowed standard packaging) and removed its unused spaCy/NLTK downloaders; updated its Python check to 3.9+. Deleted dead `utils.py` (never imported by any code). CI now also runs `pip install . && jarvis --help`. Verified locally: wheel builds, installs to a temp target, `jarvis --help` and imports work from outside the repo root. README install section updated. | 53 tests pass; wheel + entry-point verified |
 
 ## How the streak is maintained
 
@@ -43,7 +44,7 @@ change it describes (no empty/streak-only commits).
 - [x] **Day 6 — Voice I/O:** catch `sr.WaitTimeoutError` quietly, adjust
   for ambient noise once instead of per-listen, make `speak_async`
   actually speak, add TTS shutdown, don't initialize TTS in `--text-mode`.
-- [ ] **Day 7 — Packaging/deps:** trim unused `nltk`/`python-dotenv` pins,
+- [x] **Day 7 — Packaging/deps:** trim unused `nltk`/`python-dotenv` pins,
   declare actually-used deps (`pyaudio` reality, `psutil`/`flask` examples),
   add `pyproject.toml`, rename the interactive `setup.py` wizard so it
   stops shadowing packaging, decide on dead `utils.py`.

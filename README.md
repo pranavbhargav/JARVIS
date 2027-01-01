@@ -62,7 +62,7 @@ JARVIS/
 ## Installation
 
 ### Prerequisites
-- Python 3.7 or higher
+- Python 3.9 or higher (see `pyproject.toml`)
 - Microphone (for voice mode)
 - Internet connection (for weather, web search, Google Speech Recognition)
 - Optional: Text-to-speech libraries (for voice output)
@@ -71,7 +71,8 @@ JARVIS/
 
 1. **Clone the repository**
    ```bash
-   cd /workspaces/JARVIS
+   git clone https://github.com/pranavbhargav/JARVIS.git
+   cd JARVIS
    ```
 
 2. **Create virtual environment (optional but recommended)**
@@ -80,24 +81,23 @@ JARVIS/
    source venv/bin/activate  # On Windows: venv\Scripts\activate
    ```
 
-3. **Install dependencies**
+3. **Install the package** (provides the `jarvis` command)
    ```bash
+   pip install .
+   # …or, without installing, just the runtime dependencies:
    pip install -r requirements.txt
    ```
 
-4. **Install optional text-to-speech support** (for voice output)
+4. **Install optional voice support** (for voice output/input)
    ```bash
-   # On Ubuntu/Debian
-   sudo apt-get install espeak
-   
-   # Then install PyAudio
-   pip install pyaudio
-   ```
+   # On Ubuntu/Debian (system libraries first)
+   sudo apt-get install espeak portaudio19-dev
 
-5. **Download NLP models** (optional for enhanced NLP)
-   ```bash
-   python -m nltk.downloader punkt
+   # Then the PyAudio extra (microphone input; needs the system libs above)
+   pip install ".[voice]"
    ```
+   An interactive alternative to steps 1–4 is the setup wizard:
+   `python setup_wizard.py`.
 
 **Note**: The agent works in text-only mode even if text-to-speech or microphone is unavailable. This is useful for cloud environments and testing.
 

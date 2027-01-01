@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-voice-agent"
+version = "2.0.0"
+description = "JARVIS - a voice/text assistant with keyword-based intent recognition"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = [
+    "SpeechRecognition>=3.10.0",
+    "pyttsx3>=2.90",
+    "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+# Microphone input in voice mode (also needs system PortAudio libraries,
+# e.g. `apt install portaudio19-dev` on Debian/Ubuntu). Without it the
+# agent auto-falls back to text mode at runtime.
+voice = ["PyAudio>=0.2.13"]
+
+[project.scripts]
+jarvis = "agent:main"
+
+# Flat top-level modules (the historical layout). Examples/tests stay
+# in the repo root; they are not part of the installed package.
+[tool.setuptools]
+py-modules = [
+    "agent",
+    "action_executor",
+    "config",
+    "nlp_engine",
+    "voice_io",
+]

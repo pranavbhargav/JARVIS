@@ -41,3 +41,9 @@ jobs:
         run: |
           timeout 20 python3 example3_custom_commands.py < /dev/null
           timeout 20 python3 example4_advanced.py < /dev/null
+
+      # Day 7: validate pyproject.toml packaging + console entry point.
+      - name: Install package and check entry point
+        run: |
+          pip install .
+          jarvis --help
