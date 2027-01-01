@@ -141,10 +141,10 @@ python example3_custom_commands.py
   - "Tell me the time"
 
 ### 3. **Date**
-- Keywords: `date`, `what date`, `today`, `current date`
+- Keywords: `date`, `what date`, `what is the date`, `current date`, `today's date`
 - Examples:
   - "What's today's date?"
-  - "Tell me today"
+  - "What is the date today?"
 
 ### 4. **Weather**
 - Keywords: `weather`, `how is weather`, `temperature`
@@ -159,7 +159,7 @@ python example3_custom_commands.py
   - "Set a reminder for the meeting"
 
 ### 6. **Open Application**
-- Keywords: `open`, `launch`, `start`
+- Keywords: `open`, `launch`
 - Examples:
   - "Open notepad"
   - "Launch Chrome"

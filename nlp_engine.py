@@ -96,9 +96,10 @@ class IntentRecognizer:
             best_intent = None
             best_confidence = 0.0
             best_specificity = 0
-            
+            best_position = None
+
             logger.debug(f"Recognizing intent for: {user_text_normalized}")
-            
+
             for intent_name, intent_config in self.commands.items():
                 confidence = self._calculate_intent_confidence(
                     user_text_normalized,
@@ -108,14 +109,31 @@ class IntentRecognizer:
                     user_text_normalized,
                     intent_config["keywords"]
                 )
-                
-                # Update best match if this is better
-                if confidence > best_confidence or (
-                    confidence == best_confidence and specificity > best_specificity
+                position = self._first_match_position(
+                    user_text_normalized,
+                    intent_config["keywords"]
+                )
+
+                # Update best match if this is better. Tie-break order:
+                # confidence, then specificity (longer phrases win), then
+                # earliest match in the sentence — a command verb at the
+                # start ("search for time...") should beat a noun later
+                # in the sentence ("...time..."), instead of whichever
+                # intent happens to come first in config order.
+                if (
+                    confidence > best_confidence
+                    or (confidence == best_confidence and specificity > best_specificity)
+                    or (
+                        confidence == best_confidence
+                        and specificity == best_specificity
+                        and position is not None
+                        and (best_position is None or position < best_position)
+                    )
                 ):
                     best_confidence = confidence
                     best_intent = intent_name
                     best_specificity = specificity
+                    best_position = position
             
             if best_confidence >= CONFIDENCE_THRESHOLD:
                 logger.info(
@@ -164,6 +182,17 @@ class IntentRecognizer:
             logger.error(f"Error calculating confidence: {e}")
             return 0.0
     
+    def _first_match_position(self, text: str, keywords: List[str]) -> Optional[int]:
+        """Return the earliest character offset where any keyword matches
+        as a whole phrase, or None if no keyword matches exactly."""
+        text_lower = text.lower()
+        positions = []
+        for keyword in keywords:
+            match = re.search(rf"\b{re.escape(keyword.lower())}\b", text_lower)
+            if match:
+                positions.append(match.start())
+        return min(positions) if positions else None
+
     def _calculate_specificity(self, text: str, keywords: List[str]) -> int:
         """Calculate how specific the intent match is based on keyword match size"""
         try:

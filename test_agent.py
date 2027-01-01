@@ -67,6 +67,44 @@ class TestIntentRecognizer(unittest.TestCase):
         if intent is not None:
             self.assertGreater(confidence, 0.5)
 
+    # --- Day 2: single generic keywords must not hijack other intents ---
+
+    def test_today_in_sentence_is_not_date_intent(self):
+        """Bare 'today' used to make any sentence a date question"""
+        intent, _, _ = self.recognizer.recognize_intent("is it raining today")
+        self.assertIsNone(intent)
+
+    def test_find_restaurant_today_is_search(self):
+        intent, _, _ = self.recognizer.recognize_intent("find a restaurant today")
+        self.assertEqual(intent, "search")
+
+    def test_search_for_time_is_search_not_time(self):
+        intent, _, _ = self.recognizer.recognize_intent("search for time in python")
+        self.assertEqual(intent, "search")
+
+    def test_start_meeting_is_not_open_app(self):
+        """Bare 'start' used to route 'start the meeting' to open_app"""
+        intent, _, _ = self.recognizer.recognize_intent("start the meeting")
+        self.assertIsNone(intent)
+
+    def test_date_phrases_still_recognize(self):
+        for text in ("what is the date today", "what's today's date", "current date"):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "date", text)
+
+    def test_joke_about_time_is_joke(self):
+        intent, _, _ = self.recognizer.recognize_intent("tell me a joke about time")
+        self.assertEqual(intent, "joke")
+
+    def test_greeting_with_today(self):
+        intent, _, _ = self.recognizer.recognize_intent("how are you doing today")
+        self.assertEqual(intent, "greeting")
+
+    def test_weather_phrases_recognize(self):
+        for text in ("what's the weather", "tell me the weather", "weather"):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "weather", text)
+
 
 class TestConfiguration(unittest.TestCase):
     """Test configuration"""

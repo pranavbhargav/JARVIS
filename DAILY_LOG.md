@@ -4,11 +4,12 @@ One real improvement batch per day: code change + tests passing + commit
 and push on the same day. This file is updated in the same commit as the
 change it describes (no empty/streak-only commits).
 
-**Current streak: 1 day** (starts 2027-01-01)
+**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 2 of 8 batches complete** (Day 2's batch was completed ahead of schedule in the same session)
 
 | Day | Date | Change | Tests |
 |-----|------|--------|-------|
 | 1 | 2027-01-01 | Applied the previously unapplied `jarvis-fixes.patch` (search/reminder trigger extraction, `quote_plus` search URLs, `shlex.split` app launching, duplicate joke removed) and deleted the patch file. Implemented the documented-but-missing `VoiceAgent.add_custom_command()` (with optional custom `handler=`), per-instance command tables for recognizer/executor (global `config.COMMANDS` is never mutated), per-instance `APP_COMMANDS` (no class-level leak), `register_custom_handler` / `register_action_handler` on `ActionExecutor`, and rewrote `example3_custom_commands.py` / `example4_advanced.py` so they actually run. Added daily CI workflow. | 22 tests pass; examples 3/4 smoke-tested (previously crashed with `AttributeError`) |
+| 2 | 2027-01-01 (ahead of schedule) | Intent scoring: removed hijacker keywords from `config.py` (bare `today` from date — “is it raining today?” scored 1.0 for *date*; bare `start` from open_app — “start the meeting” routed to opening an app) and added phrase keywords (`what is the date`, `today's date`, `search for`, `find information about`, `what's the weather`, `tell me the time`, …). Tie-breaks in `nlp_engine.recognize_intent` are now confidence → specificity → earliest match position, so “search for time in python” is *search*, not *time*. README command lists updated to match. | 30 tests pass (8 new negative/phrase recognition tests) |
 
 ## How the streak is maintained
 
@@ -21,7 +22,7 @@ change it describes (no empty/streak-only commits).
 
 ## Backlog (from the 2027-01-01 code review, highest value first)
 
-- [ ] **Day 2 — Intent scoring:** stop single generic keywords (`today`,
+- [x] **Day 2 — Intent scoring:** stop single generic keywords (`today`,
   `time`, `start` in `config.py`) from hijacking any sentence containing
   them; phrase-weighted scoring; negative recognition tests.
 - [ ] **Day 3 — Reminders end-to-end:** `show/clear reminders` as real
