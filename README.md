@@ -54,7 +54,7 @@ JARVIS/
 ├── pyproject.toml          # Packaging (pip install . / `jarvis` command)
 ├── requirements.txt        # Runtime dependencies
 ├── setup_wizard.py         # Interactive setup wizard (optional)
-├── test_agent.py           # Unit tests: python -m unittest test_agent
+├── test_agent.py           # Unit tests (57): python -m unittest test_agent
 ├── DAILY_LOG.md            # Day-wise improvement log with timestamps
 ├── README.md / QUICKSTART.md / DEVELOPER_GUIDE.md / INTEGRATION_GUIDE.md
 ├── example1_basic_voice.py # Basic voice mode example
@@ -155,8 +155,12 @@ python example3_custom_commands.py
 ### 4. **Weather**
 - Keywords: `weather`, `how is weather`, `temperature`
 - Examples:
-  - "What's the weather?"
+  - "What's the weather?" (uses your approximate location from IP)
   - "Tell me the weather"
+  - "What's the weather in New Delhi?" (explicit city — named place wins over IP)
+  - "How is the weather in Bangalore?"
+- A place name after `in` / `at` / `for` is extracted and sent to wttr.in;
+  trailing filler words like "today", "now" and "please" are ignored.
 
 ### 5. **Reminders**
 - Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
@@ -433,9 +437,9 @@ Know what leaves your machine:
 - **Voice mode:** microphone audio is sent to Google's free speech
   recognition API (`recognize_google`) for transcription. There is no
   offline STT option.
-- **Weather:** a request to wttr.in — your public IP is visible to that
-  service, and the reported location is derived from that IP (there is
-  no city setting yet).
+- **Weather:** a request to wttr.in. If you name a city, that place name
+  is sent in the URL; otherwise the reported location is derived from
+  your public IP (which is visible to wttr.in either way).
 - **Web search:** your query is opened as a Google search URL in your
   browser.
 - **Logging:** recognised speech and user input are written to the log
