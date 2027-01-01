@@ -941,6 +941,39 @@ class TestProgrammaticEntryPoint(unittest.TestCase):
         self.assertFalse(kwargs["enable_tts"])
 
 
+class TestVersionReporting(unittest.TestCase):
+    """Day 15: one source of truth for the version, plus --version."""
+
+    def test_config_version_matches_pyproject(self):
+        import config
+        from pathlib import Path
+        pyproject = (Path(__file__).parent / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn(f'version = "{config.__version__}"', pyproject)
+
+    def test_resolve_version_falls_back_to_config_version(self):
+        with patch.object(agent_module, "_CONFIG_VERSION", "9.9.9"):
+            with patch("importlib.metadata.version", side_effect=Exception("no metadata")):
+                self.assertEqual(agent_module._resolve_version(), "9.9.9")
+
+    def test_header_shows_resolved_version(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor"), \
+                patch.object(agent_module, "_resolve_version", return_value="7.7.7"):
+            agent = VoiceAgent(use_voice=False)
+            with patch("builtins.print") as fake_print:
+                agent._print_header()
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("Version: 7.7.7", printed)
+
+    def test_version_flag_exits_without_starting_agent(self):
+        with patch.object(agent_module, "VoiceAgent") as agent_cls, \
+                patch.object(sys, "argv", ["agent.py", "--version"]):
+            with self.assertRaises(SystemExit) as ctx:
+                agent_module.main()
+        self.assertEqual(ctx.exception.code, 0)
+        agent_cls.assert_not_called()
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -967,6 +1000,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
     suite.addTests(loader.loadTestsFromTestCase(TestAgentNameAndPrivacy))
     suite.addTests(loader.loadTestsFromTestCase(TestProgrammaticEntryPoint))
+    suite.addTests(loader.loadTestsFromTestCase(TestVersionReporting))
 
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

@@ -22,7 +22,7 @@ layers on top and degrade to text mode automatically.
 | | |
 |---|---|
 | **Intent categories** | 14 (greeting, thanks, joke, time, date, weather, math, reminders, delete reminder, open app, web search, goodbye, …) |
-| **Test suite** | 94 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Test suite** | 98 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -169,6 +169,7 @@ python example3_custom_commands.py
 ```bash
 python agent.py --once "what is 6 * 7"   # prints the reply, exits 0
 python agent.py --once "asdfgh"          # exits 1 when not understood
+python agent.py --version                # prints the version
 ```
 Programmatically, `agent.handle_message("…")` returns
 `{'input', 'intent', 'confidence', 'parameters', 'success'}` and never
@@ -176,7 +177,7 @@ raises. See [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
 
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 94 tests, no network or audio needed
+python -m unittest test_agent -v   # 98 tests, no network or audio needed
 ruff check .                       # lint (pip install ruff)
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction

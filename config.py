@@ -3,6 +3,11 @@ JARVIS Voice Agent - Configuration
 Defines all commands and intents the agent can understand
 """
 
+# Single source of truth for the version, kept in sync with
+# pyproject.toml's [project] version. agent.py falls back to the
+# installed package metadata when it is available.
+__version__ = "2.0.0"
+
 COMMANDS = {
     "greeting": {
         "keywords": [

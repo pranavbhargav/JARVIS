@@ -11,6 +11,7 @@ from nlp_engine import IntentRecognizer
 from action_executor import ActionExecutor
 from config import COMMANDS
 from storage import ReminderStore, DEFAULT_STORAGE_PATH
+from config import __version__ as _CONFIG_VERSION
 
 # Setup logging
 logging.basicConfig(
@@ -18,6 +19,20 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+
+def _resolve_version() -> str:
+    """Return the installed package version, or the in-tree fallback.
+
+    ``pip install .`` records the version in package metadata; running
+    from a checkout has no metadata, so ``config.__version__`` (kept in
+    sync with pyproject.toml) is used instead.
+    """
+    try:
+        from importlib.metadata import version as _distribution_version
+        return _distribution_version("jarvis-voice-agent")
+    except Exception:
+        return _CONFIG_VERSION
 
 
 class VoiceAgent:
@@ -160,7 +175,7 @@ class VoiceAgent:
         print(f"🤖 {self.name} Voice Assistant Started")
         print("="*60)
         print(f"Mode: {'Voice 🎤' if self.use_voice else 'Text 📝'}")
-        print("Version: 2.0 | Status: Ready")
+        print(f"Version: {_resolve_version()} | Status: Ready")
         print("Type 'help' for commands or speak naturally")
         print("="*60 + "\n")
 
@@ -421,6 +436,12 @@ Examples:
         "--name",
         default="JARVIS",
         help="Agent name (default: JARVIS)"
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {_resolve_version()}",
+        help="Show the agent version and exit"
     )
     parser.add_argument(
         "--once",
