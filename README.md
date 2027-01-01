@@ -7,13 +7,13 @@ A sophisticated Python-based voice agent that understands natural language comma
 ✨ **Voice Recognition** - Captures and transcribes voice commands (optional, with PyAudio)
 🧠 **NLP Engine** - Intelligent intent recognition and parameter extraction
 🎤 **Text-to-Speech** - Natural voice responses (optional, with espeak)
-⚡ **Multi-intent Support** - Handles 8+ command categories
-🎯 **Extensible Architecture** - Easy to add custom commands and actions
-📋 **Reminder System** - Set and manage reminders
+⚡ **12 Intent Categories** - greeting, time, date, weather, reminders (set/show/clear), apps, web search, jokes, thanks, goodbye (one best intent per utterance)
+🎯 **Extensible Architecture** - `add_custom_command()` with optional custom handlers, per agent instance
+📋 **Reminder System** - Set, show, and clear reminders (in-memory; they don't fire on a schedule)
 🌐 **Web Integration** - Search the web, get weather information
-💬 **Text-Only Mode** - Works perfectly without microphone or audio hardware
-🔄 **Graceful Degradation** - Auto-fallback to text mode when dependencies missing
-☁️ **Cloud-Ready** - Runs in cloud environments without audio hardware
+💬 **Text-Only Mode** - Console-only mode that never initializes microphone or TTS (`--text-mode`; add `--tts` to hear replies)
+🔄 **Graceful Degradation** - Auto-fallback to text mode when microphone/PyAudio is missing
+☁️ **Headless-Friendly** - Text mode runs in cloud/CI environments without audio hardware (voice mode needs a mic + internet)
 
 ## Architecture
 
@@ -51,8 +51,12 @@ JARVIS/
 ├── nlp_engine.py           # NLP and intent recognition
 ├── voice_io.py             # Voice input/output handling
 ├── action_executor.py      # Action execution logic
-├── utils.py                # Utility functions
-├── requirements.txt        # Python dependencies
+├── pyproject.toml          # Packaging (pip install . / `jarvis` command)
+├── requirements.txt        # Runtime dependencies
+├── setup_wizard.py         # Interactive setup wizard (optional)
+├── test_agent.py           # Unit tests: python -m unittest test_agent
+├── DAILY_LOG.md            # Day-wise improvement log with timestamps
+├── README.md / QUICKSTART.md / DEVELOPER_GUIDE.md / INTEGRATION_GUIDE.md
 ├── example1_basic_voice.py # Basic voice mode example
 ├── example2_text_mode.py   # Text mode example
 ├── example3_custom_commands.py # Custom commands example
@@ -103,7 +107,9 @@ JARVIS/
 
 ## Quick Start
 
-For a comprehensive guide, see [QUICKSTART.md](QUICKSTART.md).
+For a short guide, see [QUICKSTART.md](QUICKSTART.md). Extending JARVIS:
+[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md). Using it as a library:
+[INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
 
 ### Text Mode (Recommended for First Run)
 ```bash
@@ -399,7 +405,7 @@ JARVIS can be integrated with:
 
 ### "Import errors"
 - Ensure all requirements are installed: `pip install -r requirements.txt`
-- Use Python 3.7+
+- Use Python 3.9+
 - Create virtual environment if needed
 
 ## Performance Tips
@@ -420,14 +426,36 @@ JARVIS can be integrated with:
 - 🎓 Context-aware conversations
 - 📱 Mobile app interface
 
+## Privacy & Data Flow
+
+Know what leaves your machine:
+
+- **Voice mode:** microphone audio is sent to Google's free speech
+  recognition API (`recognize_google`) for transcription. There is no
+  offline STT option.
+- **Weather:** a request to wttr.in — your public IP is visible to that
+  service, and the reported location is derived from that IP (there is
+  no city setting yet).
+- **Web search:** your query is opened as a Google search URL in your
+  browser.
+- **Logging:** recognised speech and user input are written to the log
+  at INFO level. Run with `--log-level WARNING` to keep transcripts
+  out of logs.
+- **Text mode** otherwise runs entirely locally; reminders and
+  conversation history are kept in memory only.
+
 ## Dependencies
 
+Runtime (see `pyproject.toml` / `requirements.txt`):
+
 - **SpeechRecognition**: Voice input capture
-- **pyttsx3**: Text-to-speech
-- **requests**: HTTP requests for weather/search
-- **python-dotenv**: Environment configuration
-- **spacy**: Advanced NLP (optional)
-- **nltk**: Natural Language Toolkit (optional)
+- **pyttsx3**: Text-to-speech (needs espeak/espeak-ng on Linux)
+- **requests**: HTTP requests for weather
+
+Optional:
+
+- **PyAudio** (`pip install ".[voice]"`): required for microphone input
+  in voice mode; without it the agent falls back to text mode
 
 ## Contributing
 
