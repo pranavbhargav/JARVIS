@@ -14,6 +14,58 @@ from config import COMMANDS, CONFIDENCE_THRESHOLD
 logger = logging.getLogger(__name__)
 
 
+# Words that map to arithmetic operators, longest phrase first.
+_MATH_WORDS = [
+    ("to the power of", "**"),
+    ("multiplied by", "*"),
+    ("divided by", "/"),
+    ("plus", "+"),
+    ("minus", "-"),
+    ("times", "*"),
+    ("over", "/"),
+]
+_MATH_RUN = re.compile(r"[0-9+\-*/%().]+")
+_MATH_OPERATORS = set("+-*/%()")
+
+
+def extract_math_expression(text: str) -> Optional[str]:
+    """Return the arithmetic expression contained in ``text``, or None.
+
+    Deterministic and symbolic: the text is normalised ("2 plus 2" ->
+    "2 + 2"), then the longest run made only of digits, operators and
+    parentheses that holds both a digit and an operator is returned.
+    "what is the time" and "what's the weather" yield None, which is how
+    the generic "what is" trigger is kept from hijacking other intents.
+    """
+    if not text or not any(ch.isdigit() for ch in text):
+        return None
+
+    # Pad operators with spaces so the operator token is separated from the
+    # surrounding digits before word-based operators are substituted.
+    normalized = re.sub(r"([+\-*/%^()])", r" \1 ", text.lower())
+    for word, symbol in _MATH_WORDS:
+        normalized = re.sub(rf"(?<![a-z]){re.escape(word)}(?![a-z])", f" {symbol} ", normalized)
+    normalized = normalized.replace("^", "**")
+    # Re-join operators with their operands: "2 + 2" -> "2+2", "( 3 + 4 )" -> "(3+4)".
+    normalized = re.sub(r"\s*([+\-*/%()])\s*", r"\1", normalized)
+
+    best = None
+    for run in _MATH_RUN.findall(normalized):
+        candidate = run.strip(" .")
+        if not any(ch.isdigit() for ch in candidate):
+            continue
+        if not any(ch in _MATH_OPERATORS for ch in candidate):
+            continue
+        # A bare number in parentheses is not an expression worth answering.
+        if not re.search(r"\d\s*[+\-*/%]", candidate) and not re.search(r"[+\-*/%]\s*\d", candidate):
+            continue
+        if candidate.count("(") != candidate.count(")"):
+            continue
+        if best is None or len(candidate) > len(best):
+            best = candidate
+    return best
+
+
 class IntentRecognizer:
     """Recognizes user intent from text input using NLP techniques"""
     
@@ -143,6 +195,12 @@ class IntentRecognizer:
                     user_text_normalized,
                     intent_config["keywords"]
                 )
+
+                # "what is" / "what's" are generic phrases: the math intent
+                # may only compete when the utterance really contains an
+                # arithmetic expression.
+                if intent_name == "math" and extract_math_expression(user_text) is None:
+                    continue
 
                 # Update best match if this is better. Tie-break order:
                 # confidence, then specificity (longer phrases win), then
@@ -299,6 +357,12 @@ class IntentRecognizer:
                 if location:
                     params["location"] = location
                     logger.debug(f"Extracted weather location: {location}")
+
+            elif intent_name == "math":
+                expression = extract_math_expression(user_text)
+                if expression:
+                    params["expression"] = expression
+                    logger.debug(f"Extracted math expression: {expression}")
             
             return params
         

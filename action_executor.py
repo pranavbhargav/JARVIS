@@ -3,12 +3,15 @@ JARVIS Voice Agent - Action Executor
 Executes actions based on recognized intents with comprehensive error handling
 """
 
+import ast
+import operator
 import os
 import shlex
 import subprocess
 import webbrowser
 from copy import deepcopy
 import random
+import re
 import logging
 from urllib.parse import quote, quote_plus
 from datetime import datetime, timedelta
@@ -31,6 +34,7 @@ class ActionType(Enum):
     CLEAR_REMINDERS = "clear_reminders"
     OPEN_APPLICATION = "open_application"
     SEARCH_WEB = "search_web"
+    CALCULATE = "calculate"
     TELL_JOKE = "tell_joke"
     EXIT = "exit"
 
@@ -122,6 +126,7 @@ class ActionExecutor:
             ActionType.CLEAR_REMINDERS: self._handle_clear_reminders,
             ActionType.OPEN_APPLICATION: self._handle_open_app,
             ActionType.SEARCH_WEB: self._handle_search_web,
+            ActionType.CALCULATE: self._handle_calculate,
             ActionType.TELL_JOKE: self._handle_tell_joke,
             ActionType.EXIT: self._handle_exit,
         }
@@ -438,6 +443,74 @@ class ActionExecutor:
             self.voice_output.speak(f"I couldn't open {app}.")
             return False
     
+    # Safe arithmetic: only numeric literals and + - * / // % ** with unary
+    # signs are accepted, so no attribute access, calls or names can run.
+    _BIN_OPS = {
+        ast.Add: operator.add,
+        ast.Sub: operator.sub,
+        ast.Mult: operator.mul,
+        ast.Div: operator.truediv,
+        ast.FloorDiv: operator.floordiv,
+        ast.Mod: operator.mod,
+        ast.Pow: operator.pow,
+    }
+    _UNARY_OPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+    def evaluate_expression(self, expression: str) -> Optional[float]:
+        """Evaluate an arithmetic expression, or return None if unsafe/invalid."""
+        if not isinstance(expression, str) or len(expression) > 120:
+            return None
+        if not re.fullmatch(r"[0-9+\-*/%(). ]+", expression):
+            return None
+        try:
+            tree = ast.parse(expression, mode="eval")
+        except SyntaxError:
+            return None
+
+        def _eval(node):
+            if isinstance(node, ast.Expression):
+                return _eval(node.body)
+            if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) \
+                    and not isinstance(node.value, bool):
+                return node.value
+            if isinstance(node, ast.BinOp) and type(node.op) in self._BIN_OPS:
+                left, right = _eval(node.left), _eval(node.right)
+                if type(node.op) is ast.Pow and abs(right) > 100:
+                    raise ValueError("exponent too large")
+                return self._BIN_OPS[type(node.op)](left, right)
+            if isinstance(node, ast.UnaryOp) and type(node.op) in self._UNARY_OPS:
+                return self._UNARY_OPS[type(node.op)](_eval(node.operand))
+            raise ValueError(f"unsupported expression element: {type(node).__name__}")
+
+        try:
+            return _eval(tree)
+        except (ValueError, ZeroDivisionError, OverflowError, TypeError):
+            return None
+
+    def _handle_calculate(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
+        """Evaluate a simple arithmetic expression and speak the result."""
+        expression = (parameters or {}).get("expression")
+        if not expression:
+            self.voice_output.speak("What would you like me to calculate?")
+            logger.warning("Calculation requested without an expression")
+            return False
+
+        result = self.evaluate_expression(expression)
+        if result is None:
+            logger.warning(f"Could not evaluate expression: {expression!r}")
+            self.voice_output.speak("Sorry, I couldn't calculate that.")
+            return False
+
+        if isinstance(result, float) and result.is_integer():
+            result = int(result)
+        elif isinstance(result, float):
+            result = round(result, 6)
+
+        response = random.choice(intent_config["responses"]).format(data=result)
+        self.voice_output.speak(response)
+        logger.info(f"Calculated {expression} = {result}")
+        return True
+
     def _handle_search_web(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Search on the web"""
         try:

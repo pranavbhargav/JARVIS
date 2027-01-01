@@ -20,8 +20,8 @@ layers on top and degrade to text mode automatically.
 
 | | |
 |---|---|
-| **Intent categories** | 12 (greeting, thanks, joke, time, date, weather, reminders, open app, web search, goodbye, …) |
-| **Test suite** | 57 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Intent categories** | 13 (greeting, thanks, joke, time, date, weather, math, reminders, open app, web search, goodbye, …) |
+| **Test suite** | 63 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -38,7 +38,7 @@ layers on top and degrade to text mode automatically.
 ✨ **Voice Recognition** - Captures and transcribes voice commands (optional, with PyAudio)
 🧠 **NLP Engine** - Intelligent intent recognition and parameter extraction
 🎤 **Text-to-Speech** - Natural voice responses (optional, with espeak)
-⚡ **12 Intent Categories** - greeting, time, date, weather, reminders (set/show/clear), apps, web search, jokes, thanks, goodbye (one best intent per utterance)
+⚡ **13 Intent Categories** - greeting, time, date, weather, math, reminders (set/show/clear), apps, web search, jokes, thanks, goodbye (one best intent per utterance)
 🎯 **Extensible Architecture** - `add_custom_command()` with optional custom handlers, per agent instance
 📋 **Reminder System** - Set, show, and clear reminders (in-memory; they don't fire on a schedule)
 🌐 **Web Integration** - Search the web, get weather information
@@ -85,7 +85,7 @@ JARVIS/
 ├── pyproject.toml          # Packaging (pip install . / `jarvis` command)
 ├── requirements.txt        # Runtime dependencies
 ├── setup_wizard.py         # Interactive setup wizard (optional)
-├── test_agent.py           # Unit tests (57): python -m unittest test_agent
+├── test_agent.py           # Unit tests (63): python -m unittest test_agent
 ├── DAILY_LOG.md            # Day-wise improvement log with timestamps
 ├── README.md / QUICKSTART.md / DEVELOPER_GUIDE.md / INTEGRATION_GUIDE.md
 ├── example1_basic_voice.py # Basic voice mode example
@@ -165,12 +165,12 @@ python example3_custom_commands.py
 
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 57 tests, no network or audio needed
+python -m unittest test_agent -v   # 63 tests, no network or audio needed
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
 (reminder text, search query, weather city, app names), reminder lifecycle,
-custom commands and handler isolation, weather failure paths, and the CLI
-entry point. CI runs the same commands daily
+custom commands and handler isolation, weather failure paths, arithmetic
+evaluation and its safety guards, and the CLI entry point. CI runs the same commands daily
 (`.github/workflows/daily-ci.yml`).
 
 ## Sample Session
@@ -189,6 +189,9 @@ JARVIS: Reminder set: call mom at 5pm
 You: show me my reminders
 JARVIS: You have 1 reminder:
   1. call mom at 5pm
+
+You: what is 12 * 7
+JARVIS: The answer is 84.
 
 You: what's the weather in New Delhi?
 JARVIS: The weather information is New Delhi: ☀️ +21°C
@@ -224,7 +227,21 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 - A place name after `in` / `at` / `for` is extracted and sent to wttr.in;
   trailing filler words like "today", "now" and "please" are ignored.
 
-### 5. **Reminders**
+### 5. **Math**
+- Keywords: `calculate`, `compute`, `what is`, `what's`, `how much is`, `solve`
+- These are generic phrases, so the intent only fires when the utterance
+  actually contains an arithmetic expression.
+- Examples:
+  - "Calculate 2 + 2" → "The answer is 4."
+  - "What is 12 * 7?" → "The answer is 84."
+  - "What is 10 divided by 4?" → "The answer is 2.5."
+  - "How much is 5 plus 3?"
+  - "What's 2 to the power of 3?"
+- Words `plus`, `minus`, `times`, `divided by`, `multiplied by`, `over`,
+  `to the power of` and `^` are normalised to operators. Brackets, `+ - * / // % **` are supported; the expression is parsed with Python's `ast` whitelist (numbers and operators only — no `eval`, no names, no calls) and exponents above 100 are rejected.
+- "What's the weather?" and "What is the time?" are untouched — they still route to weather/time.
+
+### 6. **Reminders**
 - Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
   `show reminders`, `show me my reminders` (show); `clear reminders`,
   `clear all reminders` (clear)
@@ -234,20 +251,20 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
   - "Show me my reminders"
   - "Clear all reminders"
 
-### 6. **Open Application**
+### 7. **Open Application**
 - Keywords: `open`, `launch`
 - Examples:
   - "Open notepad"
   - "Launch Chrome"
   - Supported apps: notepad, calculator, chrome, firefox, vscode, spotify, vlc
 
-### 7. **Web Search**
+### 8. **Web Search**
 - Keywords: `search`, `find`, `look up`
 - Examples:
   - "Search for Python tutorials"
   - "Find information about machine learning"
 
-### 8. **Goodbye**
+### 9. **Goodbye**
 - Keywords: `bye`, `goodbye`, `exit`, `quit`
 - Examples:
   - "Goodbye"
