@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 class VoiceAgent:
     """Main voice agent class that orchestrates all components"""
-    
+
     def __init__(
         self,
         name: str = "JARVIS",
@@ -56,14 +56,14 @@ class VoiceAgent:
         # Initialize components
         self.voice_output = VoiceOutput(enabled=self.enable_tts, name=name)
         self.voice_input = VoiceInput() if use_voice else None
-        
+
         # Auto-fallback to text mode if voice not available
         if use_voice and self.voice_input and not self.voice_input.voice_available:
             logger.warning("Voice input not available. Switching to text mode.")
             print("\n⚠️ Voice input not available. Switching to text mode.")
             self.use_voice = False
             self.voice_input = None
-        
+
         # Per-agent command table: a private deep copy of the global config,
         # shared (by reference) with the recognizer and executor below so
         # add_custom_command() updates all three at once without ever
@@ -75,7 +75,7 @@ class VoiceAgent:
             commands=self.commands,
             store=ReminderStore(storage_path),
         )
-        
+
         logger.info(f"Agent initialized in {'voice' if self.use_voice else 'text'} mode")
         self._print_header()
 
@@ -163,7 +163,7 @@ class VoiceAgent:
         print("Version: 2.0 | Status: Ready")
         print("Type 'help' for commands or speak naturally")
         print("="*60 + "\n")
-    
+
     def _show_help(self) -> None:
         """Show voice assistant help information"""
         help_text = (
@@ -190,7 +190,7 @@ class VoiceAgent:
         print("="*60 + "\n")
         self.voice_output.speak(help_text)
         logger.info("Help information displayed")
-    
+
     def start(self) -> None:
         """Start the voice agent"""
         logger.info(f"Starting {self.name}")
@@ -213,7 +213,7 @@ class VoiceAgent:
                 except KeyboardInterrupt:
                     logger.info("Keyboard interrupt received")
                     print("\n\n⏹️  Stopping agent...")
-                    self.voice_output.speak(f"Goodbye! It was nice talking to you.")
+                    self.voice_output.speak("Goodbye! It was nice talking to you.")
                     self.running = False
                 except Exception as e:
                     logger.error(f"Unexpected error in main loop: {e}", exc_info=True)
@@ -229,7 +229,7 @@ class VoiceAgent:
                     close()
                 except Exception as e:
                     logger.debug(f"Error closing voice output: {e}")
-    
+
     def _get_text_input(self) -> Optional[str]:
         """Get text input from user (for text mode)"""
         try:
@@ -244,7 +244,7 @@ class VoiceAgent:
         except Exception as e:
             logger.error(f"Error getting text input: {e}")
             return None
-    
+
     def _process_input(self, user_input: str) -> None:
         """Process user input and execute the voice assistant response"""
         result = self.handle_message(user_input)
@@ -354,7 +354,7 @@ class VoiceAgent:
                 self.voice_output.speak("You don't have any reminders set.")
                 print("\n📋 No reminders set.")
                 return
-            
+
             print("\n" + "="*60)
             print("📋 Your Reminders")
             print("="*60)
@@ -362,24 +362,24 @@ class VoiceAgent:
                 print(f"  [{reminder.get('id')}] {reminder.get('text')}")
                 print(f"      Created: {reminder.get('created_at')}")
             print("="*60)
-            
+
             reminder_text = f"You have {len(reminders)} reminder(s) set."
             self.voice_output.speak(reminder_text)
             logger.info(f"Displayed {len(reminders)} reminders")
         except Exception as e:
             logger.error(f"Error showing reminders: {e}")
             self.voice_output.speak("Error retrieving reminders.")
-    
+
     @staticmethod
     def _get_timestamp() -> str:
         """Get current timestamp"""
         from datetime import datetime
         return datetime.now().isoformat()
-    
+
     def get_conversation_history(self) -> list:
         """Get conversation history"""
         return self.conversation_history
-    
+
     def clear_history(self) -> None:
         """Clear conversation history"""
         self.conversation_history.clear()
@@ -389,7 +389,7 @@ class VoiceAgent:
 def main():
     """Main entry point"""
     import argparse
-    
+
     parser = argparse.ArgumentParser(
         description="JARVIS Voice Agent - Your intelligent voice assistant",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -400,7 +400,7 @@ Examples:
   python agent.py --name STELLA # Custom agent name
         """
     )
-    
+
     parser.add_argument(
         "--text-mode",
         action="store_true",
@@ -441,13 +441,13 @@ Examples:
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help="Set logging level"
     )
-    
+
     args = parser.parse_args()
-    
+
     # Set logging level
     logging.getLogger().setLevel(args.log_level)
     logger.info(f"Logging level set to {args.log_level}")
-    
+
     # Speech output: on in voice mode, off in text mode unless --tts;
     # --no-tts forces it off either way.
     if args.no_tts:

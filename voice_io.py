@@ -29,19 +29,19 @@ logger = logging.getLogger(__name__)
 
 class VoiceInput:
     """Captures voice input from microphone with error handling"""
-    
+
     def __init__(self):
         """Initialize voice input"""
         self.recognizer = None
         self.microphone = None
         self.voice_available = False
         self._noise_adjusted = False
-        
+
         if not SR_AVAILABLE:
             logger.warning("SpeechRecognition module not available")
             print("⚠️  Install speech_recognition: pip install SpeechRecognition")
             return
-        
+
         try:
             self.recognizer = sr.Recognizer()
             self.microphone = sr.Microphone()
@@ -52,14 +52,14 @@ class VoiceInput:
             print(f"⚠️  Microphone not available: {e}")
             print("   Install PyAudio: pip install pyaudio")
             self.voice_available = False
-    
+
     def listen(self, timeout: Optional[int] = None) -> Optional[str]:
         """
         Listen for voice input from microphone
-        
+
         Args:
             timeout: Custom timeout in seconds
-            
+
         Returns:
             Transcribed text or None if error
         """
@@ -125,18 +125,18 @@ class VoiceInput:
             logger.error(f"Unexpected error during listening: {e}", exc_info=True)
             print(f"❌ Error: {e}")
             return None
-    
+
     def listen_for_command(self, prompt: str = "") -> Optional[str]:
         """Listen for voice command with optional prompt"""
         if prompt:
             print(f"\n{prompt}")
-        
+
         if not self.voice_available:
             logger.debug("Using text fallback")
             return self._get_fallback_input()
-        
+
         return self.listen()
-    
+
     @staticmethod
     def _get_fallback_input() -> Optional[str]:
         """Get text input when voice is unavailable"""
@@ -148,7 +148,7 @@ class VoiceInput:
 
 class VoiceOutput:
     """Handles text-to-speech output with error handling"""
-    
+
     def __init__(self, enabled: bool = True, name: str = "JARVIS"):
         """Initialize text-to-speech engine.
 
@@ -176,7 +176,7 @@ class VoiceOutput:
             logger.warning("pyttsx3 module not available")
             print("⚠️  Install pyttsx3: pip install pyttsx3")
             return
-        
+
         try:
             self.engine = pyttsx3.init()
             self._configure_engine()
@@ -188,13 +188,13 @@ class VoiceOutput:
             print("   Install espeak (Linux): sudo apt-get install espeak")
             print("   Install espeak (Mac): brew install espeak")
             self.tts_available = False
-    
+
     def _configure_engine(self) -> None:
         """Configure text-to-speech engine"""
         try:
             self.engine.setProperty('rate', TEXT_TO_SPEECH['rate'])
             self.engine.setProperty('volume', TEXT_TO_SPEECH['volume'])
-            
+
             # Set voice
             voices = self.engine.getProperty('voices')
             if voices:
@@ -202,11 +202,11 @@ class VoiceOutput:
                 logger.debug(f"TTS configured with voice: {voices[0].name}")
         except Exception as e:
             logger.error(f"Error configuring TTS engine: {e}")
-    
+
     def speak(self, text: str) -> None:
         """
         Speak text using text-to-speech
-        
+
         Args:
             text: Text to speak
         """
@@ -229,7 +229,7 @@ class VoiceOutput:
         except Exception as e:
             logger.error(f"Text-to-speech error: {e}")
             print(f"❌ TTS error: {e}")
-    
+
     def speak_async(self, text: str) -> Optional[threading.Thread]:
         """
         Speak text asynchronously (non-blocking)
@@ -262,17 +262,17 @@ class VoiceOutput:
         except Exception as e:
             logger.error(f"Async TTS error: {e}")
             return None
-    
+
     def set_voice_gender(self, gender: str = "male") -> None:
         """
         Set voice gender (male/female)
-        
+
         Args:
             gender: 'male' or 'female'
         """
         if not self.tts_available or self.engine is None:
             return
-        
+
         try:
             voices = self.engine.getProperty('voices')
             if voices:
@@ -283,33 +283,33 @@ class VoiceOutput:
                 logger.info(f"Voice gender set to: {gender}")
         except Exception as e:
             logger.error(f"Error setting voice gender: {e}")
-    
+
     def set_speed(self, rate: int) -> None:
         """
         Set speech rate
-        
+
         Args:
             rate: Speech rate (typically 50-300)
         """
         if not self.tts_available or self.engine is None:
             return
-        
+
         try:
             self.engine.setProperty('rate', rate)
             logger.info(f"Speech rate set to: {rate}")
         except Exception as e:
             logger.error(f"Error setting speech rate: {e}")
-    
+
     def set_volume(self, volume: float) -> None:
         """
         Set volume level
-        
+
         Args:
             volume: Volume level (0.0 to 1.0)
         """
         if not self.tts_available or self.engine is None:
             return
-        
+
         try:
             if 0.0 <= volume <= 1.0:
                 self.engine.setProperty('volume', volume)
@@ -318,7 +318,7 @@ class VoiceOutput:
                 logger.warning(f"Invalid volume: {volume}. Must be 0.0 to 1.0")
         except Exception as e:
             logger.error(f"Error setting volume: {e}")
-    
+
     def is_available(self) -> bool:
         """Check if TTS is available"""
         return self.tts_available

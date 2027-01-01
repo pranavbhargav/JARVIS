@@ -177,6 +177,7 @@ raises. See [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md).
 ### Run the Tests
 ```bash
 python -m unittest test_agent -v   # 94 tests, no network or audio needed
+ruff check .                       # lint (pip install ruff)
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
 (reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number and persistence included),

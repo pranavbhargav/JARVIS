@@ -34,6 +34,13 @@ jobs:
       # The test suite only needs the standard library: voice_io guards
       # its optional speech_recognition/pyttsx3 imports, and requests is
       # imported lazily by the weather handler.
+      # Day 14: lint hygiene (config lives in pyproject.toml).
+      - name: Lint with ruff
+        if: matrix.python-version == '3.12'
+        run: |
+          pip install ruff
+          ruff check .
+
       - name: Compile all modules
         run: python -m py_compile *.py
 

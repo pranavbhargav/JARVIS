@@ -25,34 +25,34 @@ from config import COMMANDS
 
 class TestIntentRecognizer(unittest.TestCase):
     """Test NLP intent recognition"""
-    
+
     def setUp(self):
         self.recognizer = IntentRecognizer()
-    
+
     def test_greeting_recognition(self):
         """Test greeting intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("hello")
         self.assertEqual(intent, "greeting")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_time_recognition(self):
         """Test time intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("what time is it")
         self.assertEqual(intent, "time")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_goodbye_recognition(self):
         """Test goodbye intent recognition"""
         intent, confidence, _ = self.recognizer.recognize_intent("goodbye")
         self.assertEqual(intent, "goodbye")
         self.assertGreater(confidence, 0.5)
-    
+
     def test_entity_extraction(self):
         """Test entity extraction"""
         entities = self.recognizer.extract_entities("open chrome")
         self.assertIn("app_names", entities)
         self.assertIn("chrome", entities["app_names"])
-    
+
     def test_parameter_extraction(self):
         """Test parameter extraction"""
         params = self.recognizer.extract_parameters("search for python", "search")
@@ -71,7 +71,7 @@ class TestIntentRecognizer(unittest.TestCase):
         """'remind me to X' should not leak 'me to' into the reminder text"""
         params = self.recognizer.extract_parameters("remind me to buy groceries", "reminder")
         self.assertEqual(params["reminder_text"], "buy groceries")
-    
+
     def test_confidence_threshold(self):
         """Test confidence threshold"""
         intent, confidence, _ = self.recognizer.recognize_intent("xyz123")
@@ -137,20 +137,20 @@ class TestIntentRecognizer(unittest.TestCase):
 
 class TestConfiguration(unittest.TestCase):
     """Test configuration"""
-    
+
     def test_commands_exist(self):
         """Test that commands are defined"""
         self.assertGreater(len(COMMANDS), 0)
-    
+
     def test_command_structure(self):
         """Test command structure"""
-        for intent_name, intent_config in COMMANDS.items():
+        for intent_config in COMMANDS.values():
             self.assertIn("keywords", intent_config)
             self.assertIn("responses", intent_config)
             self.assertIn("action", intent_config)
             self.assertIsInstance(intent_config["keywords"], list)
             self.assertIsInstance(intent_config["responses"], list)
-    
+
     def test_required_intents(self):
         """Test that required intents exist"""
         required_intents = ["greeting", "goodbye", "time", "search"]
@@ -160,13 +160,13 @@ class TestConfiguration(unittest.TestCase):
 
 class TestUtilities(unittest.TestCase):
     """Test utility functions"""
-    
+
     def test_entity_extraction_apps(self):
         """Test app name extraction"""
         recognizer = IntentRecognizer()
         entities = recognizer.extract_entities("open chrome and firefox")
         self.assertTrue(len(entities["app_names"]) > 0)
-    
+
     def test_time_reference_extraction(self):
         """Test time reference extraction"""
         recognizer = IntentRecognizer()
@@ -948,11 +948,11 @@ def run_tests():
 ║        🤖 JARVIS Test Suite                          ║
 ╚══════════════════════════════════════════════════════╝
     """)
-    
+
     # Create test suite
     loader = unittest.TestLoader()
     suite = unittest.TestSuite()
-    
+
     # Add tests
     suite.addTests(loader.loadTestsFromTestCase(TestIntentRecognizer))
     suite.addTests(loader.loadTestsFromTestCase(TestConfiguration))
@@ -967,11 +967,11 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
     suite.addTests(loader.loadTestsFromTestCase(TestAgentNameAndPrivacy))
     suite.addTests(loader.loadTestsFromTestCase(TestProgrammaticEntryPoint))
-    
+
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
-    
+
     # Print summary
     print("\n" + "="*60)
     print(f"Tests run: {result.testsRun}")
@@ -979,7 +979,7 @@ def run_tests():
     print(f"Failures: {len(result.failures)}")
     print(f"Errors: {len(result.errors)}")
     print("="*60)
-    
+
     return result.wasSuccessful()
 
 
