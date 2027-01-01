@@ -396,18 +396,51 @@ class TestHonestExecution(unittest.TestCase):
 
 
 class TestWeatherLocation(unittest.TestCase):
-    """Weather requests honour an explicit city; otherwise fall back to IP."""
+    """Weather requests honour an explicit city; otherwise fall back to IP.
+
+    These tests used to patch "requests.get" directly, which made the
+    suite fail with ModuleNotFoundError whenever the optional ``requests``
+    package was not installed — exactly the situation in CI, where only
+    the standard library is available. A stand-in module is injected when
+    requests is missing so the suite stays stdlib-only.
+    """
 
     def setUp(self):
         self.voice = MagicMock()
         self.executor = ActionExecutor(self.voice)
 
-    def test_location_is_passed_to_wttr(self):
+    @staticmethod
+    def _fake_requests(fake_response):
+        """Return a (module, target) pair to patch for requests.get."""
+        try:
+            import requests  # noqa: F401
+        except ImportError:
+            class RequestException(Exception):
+                pass
+
+            fake_module = types.SimpleNamespace(
+                get=MagicMock(return_value=fake_response),
+                exceptions=types.SimpleNamespace(RequestException=RequestException),
+            )
+            return None, fake_module
+        module = sys.modules["requests"]
+        return module, None
+
+    def _execute_with_fake_requests(self, intent_parameters):
         fake_response = MagicMock()
         fake_response.text = "Mumbai: ☀️ +30°C"
         fake_response.raise_for_status.return_value = None
-        with patch("requests.get", return_value=fake_response) as getter:
-            result = self.executor.execute("weather", {"location": "New Delhi"})
+        module, fake_module = self._fake_requests(fake_response)
+        if fake_module is not None:
+            with patch.dict(sys.modules, {"requests": fake_module}):
+                result = self.executor.execute("weather", intent_parameters)
+            return result, fake_module.get
+        with patch.object(module, "get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", intent_parameters)
+        return result, getter
+
+    def test_location_is_passed_to_wttr(self):
+        result, getter = self._execute_with_fake_requests({"location": "New Delhi"})
         self.assertTrue(result)
         self.assertEqual(
             getter.call_args.args[0],
@@ -415,13 +448,16 @@ class TestWeatherLocation(unittest.TestCase):
         )
 
     def test_missing_location_keeps_ip_lookup(self):
-        fake_response = MagicMock()
-        fake_response.text = "Bengaluru: 🌤 +27°C"
-        fake_response.raise_for_status.return_value = None
-        with patch("requests.get", return_value=fake_response) as getter:
-            result = self.executor.execute("weather", {})
+        result, getter = self._execute_with_fake_requests({})
         self.assertTrue(result)
         self.assertEqual(getter.call_args.args[0], "https://wttr.in/?format=3")
+
+    def test_missing_requests_package_fails_gracefully(self):
+        """A missing requests package must not raise or report success."""
+        with patch.dict(sys.modules, {"requests": None}):
+            result = self.executor.execute("weather", {"location": "Pune"})
+        self.assertFalse(result)
+        self.assertIn("couldn't fetch weather", self.voice.speak.call_args[0][0])
 
 
 class TestMathIntent(unittest.TestCase):
