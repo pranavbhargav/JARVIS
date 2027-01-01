@@ -17,13 +17,20 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
         # pyproject.toml declares requires-python >= 3.9; test the whole
         # supported range instead of only the newest interpreter.
         python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+        include:
+          # ubuntu-latest moved to 24.04/26.04, whose runner images no
+          # longer ship a Python 3.9 in the setup-python manifest
+          # ("The version '3.9' ... was not found for Ubuntu 26.04").
+          # Pin the 3.9 entry to the last LTS image that still has it.
+          - python-version: "3.9"
+            os: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
