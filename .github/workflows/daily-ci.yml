@@ -18,12 +18,18 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pyproject.toml declares requires-python >= 3.9; test the whole
+        # supported range instead of only the newest interpreter.
+        python-version: ["3.9", "3.10", "3.11", "3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       # The test suite only needs the standard library: voice_io guards
       # its optional speech_recognition/pyttsx3 imports, and requests is
@@ -42,8 +48,21 @@ jobs:
           timeout 20 python3 example3_custom_commands.py < /dev/null
           timeout 20 python3 example4_advanced.py < /dev/null
 
+      # Day 12: the one-shot entry point must work offline and report
+      # unknown input with a non-zero exit code. Only on one matrix entry
+      # to keep the job fast.
+      - name: Smoke-test one-shot mode
+        if: matrix.python-version == '3.12'
+        run: |
+          python agent.py --once "what is 6 * 7"
+          if python agent.py --once "qwertyuiop zxcvbn"; then
+            echo "expected non-zero exit for unrecognised input"
+            exit 1
+          fi
+
       # Day 7: validate pyproject.toml packaging + console entry point.
       - name: Install package and check entry point
         run: |
           pip install .
           jarvis --help
+          jarvis --once "what is 6 * 7"

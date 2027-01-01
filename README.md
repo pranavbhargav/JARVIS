@@ -2,6 +2,7 @@
 
 [![Tests](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml/badge.svg)](https://github.com/pranavbhargav/JARVIS/actions/workflows/daily-ci.yml)
 [![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![Tested on](https://img.shields.io/badge/tested%20on-3.9%20%7C%203.10%20%7C%203.11%20%7C%203.12%20%7C%203.13-informational.svg)](#installation)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 A Python voice assistant that turns spoken or typed commands into actions: it
@@ -181,7 +182,7 @@ The suite covers intent recognition and tie-breaking, parameter extraction
 (reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number and persistence included),
 custom commands and handler isolation, weather failure paths, arithmetic
 evaluation and its safety guards, and the CLI entry point, the configured agent name and log privacy. CI runs the same commands daily
-(`.github/workflows/daily-ci.yml`).
+(`.github/workflows/daily-ci.yml`) on Python 3.9–3.13.
 
 ## Sample Session
 
