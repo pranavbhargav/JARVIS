@@ -4,10 +4,12 @@ Main class that orchestrates the voice agent functionality
 """
 
 import logging
-from typing import Optional, Dict, Any
+from copy import deepcopy
+from typing import Callable, List, Optional, Dict, Any
 from voice_io import VoiceInput, VoiceOutput
 from nlp_engine import IntentRecognizer
 from action_executor import ActionExecutor
+from config import COMMANDS
 
 # Setup logging
 logging.basicConfig(
@@ -46,12 +48,92 @@ class VoiceAgent:
             self.use_voice = False
             self.voice_input = None
         
-        self.intent_recognizer = IntentRecognizer()
-        self.action_executor = ActionExecutor(self.voice_output)
+        # Per-agent command table: a private deep copy of the global config,
+        # shared (by reference) with the recognizer and executor below so
+        # add_custom_command() updates all three at once without ever
+        # mutating config.COMMANDS or other agent instances.
+        self.commands: Dict[str, Any] = deepcopy(COMMANDS)
+        self.intent_recognizer = IntentRecognizer(commands=self.commands)
+        self.action_executor = ActionExecutor(self.voice_output, commands=self.commands)
         
         logger.info(f"Agent initialized in {'voice' if self.use_voice else 'text'} mode")
         self._print_header()
-    
+
+    def add_custom_command(
+        self,
+        intent_name: str,
+        keywords: List[str],
+        responses: List[str],
+        action: str,
+        handler: Optional[Callable] = None,
+    ) -> Dict[str, Any]:
+        """Register a custom command (intent) on this agent instance only.
+
+        This is the API documented in README/DEVELOPER_GUIDE and used by
+        ``example3_custom_commands.py`` / ``example4_advanced.py``.
+
+        Args:
+            intent_name: Name of the intent (new, or an existing one to override).
+            keywords: Non-empty list of trigger phrases.
+            responses: Non-empty list of response templates. Most built-in
+                handlers format them with ``{data}``; plain ``respond``
+                actions speak them verbatim.
+            action: A built-in ``ActionType`` value (e.g. ``"respond"``,
+                ``"tell_joke"``), a custom action name registered via
+                ``action_executor.register_action_handler()``, or any string
+                when ``handler`` is given.
+            handler: Optional callable ``handler(intent_config, parameters)``
+                invoked for this intent instead of the built-in dispatch.
+                Returning ``False`` signals failure.
+
+        Returns:
+            The stored intent configuration (a copy).
+
+        Raises:
+            ValueError: If any argument is missing/empty or ``handler``
+                is not callable.
+        """
+        if not isinstance(intent_name, str) or not intent_name.strip():
+            raise ValueError("intent_name must be a non-empty string")
+        for field_name, value in (("keywords", keywords), ("responses", responses)):
+            if (
+                not isinstance(value, (list, tuple))
+                or not value
+                or not all(isinstance(v, str) and v.strip() for v in value)
+            ):
+                raise ValueError(f"{field_name} must be a non-empty list of strings")
+        if not isinstance(action, str) or not action.strip():
+            raise ValueError("action must be a non-empty string")
+        if handler is not None and not callable(handler):
+            raise ValueError("handler must be callable or None")
+
+        intent_config: Dict[str, Any] = {
+            "keywords": list(keywords),
+            "responses": list(responses),
+            "action": action,
+        }
+        self.commands[intent_name] = intent_config
+
+        # If a component was replaced after construction (e.g.
+        # ``agent.action_executor = MyExecutor(...)``) it may hold its own
+        # command table — keep it in sync so recognition and execution agree.
+        for component in (self.intent_recognizer, self.action_executor):
+            component_commands = getattr(component, "commands", None)
+            if isinstance(component_commands, dict) and component_commands is not self.commands:
+                component_commands[intent_name] = deepcopy(intent_config)
+
+        if handler is not None:
+            register = getattr(self.action_executor, "register_custom_handler", None)
+            if register is None:
+                raise ValueError(
+                    "action_executor does not support register_custom_handler(); "
+                    "pass handler=None and use a built-in action"
+                )
+            register(intent_name, handler)
+
+        logger.info(f"Custom command registered: {intent_name} (action={action})")
+        return deepcopy(intent_config)
+
     def _print_header(self) -> None:
         """Print agent header"""
         print("\n" + "="*60)

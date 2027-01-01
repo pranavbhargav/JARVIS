@@ -1,0 +1,43 @@
+name: Tests (daily)
+
+# Runs on every push/PR, manually, and once a day on a schedule.
+# Note: GitHub only runs scheduled workflows from the default branch,
+# so the daily schedule takes effect after merging to main.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 03:23 UTC daily (08:53 IST)
+    - cron: "23 3 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The test suite only needs the standard library: voice_io guards
+      # its optional speech_recognition/pyttsx3 imports, and requests is
+      # imported lazily by the weather handler.
+      - name: Compile all modules
+        run: python -m py_compile *.py
+
+      - name: Run unit tests
+        run: python -m unittest test_agent -v
+
+      # Examples 3 and 4 used to crash immediately (missing
+      # VoiceAgent.add_custom_command); keep them smoke-tested.
+      # stdin is closed, so text-mode agents see EOF -> goodbye and exit.
+      - name: Smoke-test examples 3 and 4
+        run: |
+          timeout 20 python3 example3_custom_commands.py < /dev/null
+          timeout 20 python3 example4_advanced.py < /dev/null

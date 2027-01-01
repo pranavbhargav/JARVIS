@@ -4,7 +4,11 @@ Verifies all components are working correctly
 """
 
 import unittest
+from unittest.mock import MagicMock
+
 from nlp_engine import IntentRecognizer
+from action_executor import ActionExecutor
+from agent import VoiceAgent
 from config import COMMANDS
 
 
@@ -43,6 +47,19 @@ class TestIntentRecognizer(unittest.TestCase):
         params = self.recognizer.extract_parameters("search for python", "search")
         self.assertIn("query", params)
         self.assertIn("python", params["query"])
+
+    def test_search_query_strips_filler_words(self):
+        """'look up X' / 'search for X' should not leak 'up'/'for' into the query"""
+        params = self.recognizer.extract_parameters("look up python tutorials", "search")
+        self.assertEqual(params["query"], "python tutorials")
+
+        params = self.recognizer.extract_parameters("search for machine learning", "search")
+        self.assertEqual(params["query"], "machine learning")
+
+    def test_reminder_text_strips_filler_words(self):
+        """'remind me to X' should not leak 'me to' into the reminder text"""
+        params = self.recognizer.extract_parameters("remind me to buy groceries", "reminder")
+        self.assertEqual(params["reminder_text"], "buy groceries")
     
     def test_confidence_threshold(self):
         """Test confidence threshold"""
@@ -90,6 +107,117 @@ class TestUtilities(unittest.TestCase):
         self.assertIn("morning", entities["time_references"])
 
 
+class TestCustomCommands(unittest.TestCase):
+    """Test VoiceAgent.add_custom_command (examples 3 and 4 relied on it)"""
+
+    def setUp(self):
+        self.agent = VoiceAgent(name="JARVIS", use_voice=False)
+        self.mock_voice = MagicMock()
+        self.agent.voice_output = self.mock_voice
+        self.agent.action_executor.voice_output = self.mock_voice
+
+    def test_custom_respond_command_is_recognized_and_executed(self):
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info", "computer info"],
+            responses=["Here is your system information"],
+            action="respond",
+        )
+        self.agent._process_input("system info")
+        self.mock_voice.speak.assert_any_call("Here is your system information")
+
+    def test_custom_command_does_not_mutate_global_config(self):
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info"],
+            responses=["info"],
+            action="respond",
+        )
+        self.assertNotIn("system_info", COMMANDS)
+        self.assertNotIn("system_info", IntentRecognizer().get_supported_intents())
+
+    def test_custom_handler_is_called(self):
+        calls = []
+
+        def handler(intent_config, parameters=None):
+            calls.append((intent_config, parameters))
+
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info"],
+            responses=["Here's your system information"],
+            action="get_system_info",
+            handler=handler,
+        )
+        self.agent._process_input("system info")
+        self.assertEqual(len(calls), 1)
+
+    def test_replaced_executor_stays_in_sync(self):
+        # Example 4 replaces agent.action_executor with a fresh executor
+        # that holds its own command table; add_custom_command must sync.
+        replacement_voice = MagicMock()
+        self.agent.action_executor = ActionExecutor(replacement_voice)
+        self.agent.add_custom_command(
+            intent_name="ping_test",
+            keywords=["ping test"],
+            responses=["pong"],
+            action="respond",
+        )
+        self.agent._process_input("ping test")
+        replacement_voice.speak.assert_any_call("pong")
+
+    def test_add_custom_command_validation(self):
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", [], ["r"], "respond")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], [], "respond")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], ["r"], "")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], ["r"], "respond", handler="nope")
+
+
+class TestExecutorIsolation(unittest.TestCase):
+    """Per-instance state must not leak through class/global mutable state"""
+
+    def test_app_commands_are_instance_local(self):
+        executor1 = ActionExecutor(MagicMock())
+        executor1.add_application_command("myapp", "myapp.exe", "myapp")
+        executor2 = ActionExecutor(MagicMock())
+        self.assertNotIn("myapp", executor2.APP_COMMANDS)
+        self.assertNotIn("myapp", ActionExecutor.APP_COMMANDS)
+
+    def test_recognizer_commands_are_instance_local_by_default(self):
+        recognizer1 = IntentRecognizer()
+        recognizer1.commands["only_here"] = {
+            "keywords": ["only here"],
+            "responses": ["x"],
+            "action": "respond",
+        }
+        self.assertNotIn("only_here", IntentRecognizer().commands)
+        self.assertNotIn("only_here", COMMANDS)
+
+    def test_named_custom_action_handler(self):
+        commands = {
+            "system_info": {
+                "keywords": ["system info"],
+                "responses": ["info"],
+                "action": "get_system_info",
+            }
+        }
+        executor = ActionExecutor(MagicMock(), commands=commands)
+        seen = []
+        executor.register_action_handler(
+            "get_system_info", lambda cfg, params=None: seen.append(cfg)
+        )
+        self.assertTrue(executor.execute("system_info"))
+        self.assertEqual(len(seen), 1)
+
+    def test_unknown_intent_returns_false(self):
+        executor = ActionExecutor(MagicMock())
+        self.assertFalse(executor.execute("definitely_not_an_intent"))
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -106,6 +234,8 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestIntentRecognizer))
     suite.addTests(loader.loadTestsFromTestCase(TestConfiguration))
     suite.addTests(loader.loadTestsFromTestCase(TestUtilities))
+    suite.addTests(loader.loadTestsFromTestCase(TestCustomCommands))
+    suite.addTests(loader.loadTestsFromTestCase(TestExecutorIsolation))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

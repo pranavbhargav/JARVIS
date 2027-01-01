@@ -4,10 +4,13 @@ Executes actions based on recognized intents with comprehensive error handling
 """
 
 import os
+import shlex
 import subprocess
 import webbrowser
+from copy import deepcopy
 import random
 import logging
+from urllib.parse import quote_plus
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Callable, List
 from config import COMMANDS
@@ -40,7 +43,6 @@ class ActionExecutor:
         "How many programmers does it take to change a light bulb? None, that's a hardware problem!",
         "Why was the computer cold? It left its Windows open!",
         "Why do Java developers never get lonely? They're always with their Object-Oriented friends!",
-        "How many programmers does it take to change a light bulb? None, that's a hardware problem!"
     ]
     
     # Application command mappings per OS
@@ -79,14 +81,29 @@ class ActionExecutor:
         }
     }
     
-    def __init__(self, voice_output):
+    def __init__(self, voice_output, commands: Optional[Dict[str, Any]] = None):
         """
         Initialize ActionExecutor
-        
+
         Args:
             voice_output: VoiceOutput instance for speaking responses
+            commands: Optional command table. When omitted, a private deep
+                copy of ``config.COMMANDS`` is used. When supplied, the
+                mapping is used as-is (shared ownership) — ``VoiceAgent``
+                passes its own table so custom commands registered on the
+                agent are visible here too.
         """
         self.voice_output = voice_output
+        self.commands = commands if commands is not None else deepcopy(COMMANDS)
+        # Per-instance copy of the class template: add_application_command()
+        # must not leak registrations into other instances via the class dict.
+        self.APP_COMMANDS: Dict[str, Dict[str, str]] = {
+            app: dict(cfg) for app, cfg in self.__class__.APP_COMMANDS.items()
+        }
+        # Handlers for custom intents / custom action names (see
+        # register_custom_handler / register_action_handler).
+        self.custom_handlers: Dict[str, Callable] = {}
+        self.action_handlers_by_name: Dict[str, Callable] = {}
         self.reminders: List[Dict[str, Any]] = []
         self.jokes: List[str] = self.DEFAULT_JOKES.copy()
         self.action_count = 0  # Track number of actions executed
@@ -105,7 +122,31 @@ class ActionExecutor:
         }
         
         logger.info("ActionExecutor initialized successfully")
-    
+
+    def register_custom_handler(self, intent_name: str, handler: Callable) -> None:
+        """Register a handler for one specific (custom) intent name.
+
+        The handler is called as ``handler(intent_config, parameters)`` and
+        takes precedence over the built-in action dispatch. Returning
+        ``False`` signals failure; any other return value means success.
+        """
+        if not callable(handler):
+            raise ValueError("handler must be callable")
+        self.custom_handlers[intent_name] = handler
+        logger.info(f"Custom handler registered for intent: {intent_name}")
+
+    def register_action_handler(self, action_name: str, handler: Callable) -> None:
+        """Register a handler for a (custom) action string.
+
+        Use this when several intents share a custom ``action`` value that
+        is not one of the built-in ``ActionType`` values. Handler signature
+        matches :meth:`register_custom_handler`.
+        """
+        if not callable(handler):
+            raise ValueError("handler must be callable")
+        self.action_handlers_by_name[action_name] = handler
+        logger.info(f"Custom handler registered for action: {action_name}")
+
     def execute(self, intent_name: str, parameters: Optional[Dict[str, Any]] = None) -> bool:
         """
         Execute action based on intent
@@ -120,21 +161,41 @@ class ActionExecutor:
         try:
             logger.info(f"Executing intent: {intent_name}")
             
-            if intent_name not in COMMANDS:
+            # Custom per-intent handlers win over everything else, and may
+            # be registered for intents that are not in the command table.
+            if intent_name in self.custom_handlers:
+                result = self.custom_handlers[intent_name](
+                    self.commands.get(intent_name, {}), parameters
+                )
+                if result is False:
+                    return False
+                self.action_count += 1
+                logger.info(f"Action executed successfully: {intent_name} (Total: {self.action_count})")
+                return True
+
+            if intent_name not in self.commands:
                 logger.warning(f"Unknown intent: {intent_name}")
                 self.voice_output.speak("I'm not sure what you mean.")
                 return False
-            
-            intent_config = COMMANDS[intent_name]
+
+            intent_config = self.commands[intent_name]
             action_type_str = intent_config.get("action")
-            
-            # Validate action type
+
+            # Validate action type (custom named actions are allowed too)
             try:
                 action_type = ActionType(action_type_str)
             except ValueError:
-                logger.error(f"Unknown action type: {action_type_str}")
-                self.voice_output.speak("I can't perform that action yet.")
-                return False
+                named_handler = self.action_handlers_by_name.get(action_type_str)
+                if named_handler is None:
+                    logger.error(f"Unknown action type: {action_type_str}")
+                    self.voice_output.speak("I can't perform that action yet.")
+                    return False
+                result = named_handler(intent_config, parameters)
+                if result is False:
+                    return False
+                self.action_count += 1
+                logger.info(f"Action executed successfully: {intent_name} (Total: {self.action_count})")
+                return True
             
             # Get and execute handler
             handler = self.action_handlers.get(action_type)
@@ -258,7 +319,7 @@ class ActionExecutor:
             )
             
             logger.debug(f"Opening application with command: {command}")
-            subprocess.Popen(command)
+            subprocess.Popen(shlex.split(command) if os.name != "nt" else command)
             
             response = random.choice(intent_config["responses"]).format(data=app)
             self.voice_output.speak(response)
@@ -282,7 +343,7 @@ class ActionExecutor:
                 logger.warning("No search query provided")
                 return
             
-            search_url = f"https://www.google.com/search?q={query.replace(' ', '+')}"
+            search_url = f"https://www.google.com/search?q={quote_plus(query)}"
             logger.debug(f"Opening search URL: {search_url}")
             
             webbrowser.open(search_url)

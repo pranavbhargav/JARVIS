@@ -268,13 +268,17 @@ agent = VoiceAgent(name="JARVIS", use_voice=True)
 # Start agent
 agent.start()
 
-# Add custom command
+# Add custom command (per-agent instance; global config is not mutated)
 agent.add_custom_command(
     intent_name="name",
     keywords=["keyword1", "keyword2"],
     responses=["Response template"],
     action="action_name"
 )
+
+# For actions that are not built in, pass a handler (called as
+# handler(intent_config, parameters)); see example3_custom_commands.py.
+# Daily progress and upcoming improvements are tracked in DAILY_LOG.md.
 ```
 
 ### IntentRecognizer
