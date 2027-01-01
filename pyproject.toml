@@ -33,4 +33,5 @@ py-modules = [
     "config",
     "nlp_engine",
     "voice_io",
+    "storage",
 ]

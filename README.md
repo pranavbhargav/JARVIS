@@ -21,7 +21,7 @@ layers on top and degrade to text mode automatically.
 | | |
 |---|---|
 | **Intent categories** | 14 (greeting, thanks, joke, time, date, weather, math, reminders, delete reminder, open app, web search, goodbye, …) |
-| **Test suite** | 69 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Test suite** | 78 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -82,6 +82,7 @@ JARVIS/
 ├── nlp_engine.py           # NLP and intent recognition
 ├── voice_io.py             # Voice input/output handling
 ├── action_executor.py      # Action execution logic
+├── storage.py              # Optional reminder persistence (atomic JSON)
 ├── pyproject.toml          # Packaging (pip install . / `jarvis` command)
 ├── requirements.txt        # Runtime dependencies
 ├── setup_wizard.py         # Interactive setup wizard (optional)
@@ -165,10 +166,10 @@ python example3_custom_commands.py
 
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 69 tests, no network or audio needed
+python -m unittest test_agent -v   # 78 tests, no network or audio needed
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
-(reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number included),
+(reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number and persistence included),
 custom commands and handler isolation, weather failure paths, arithmetic
 evaluation and its safety guards, and the CLI entry point. CI runs the same commands daily
 (`.github/workflows/daily-ci.yml`).
@@ -242,6 +243,9 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 - "What's the weather?" and "What is the time?" are untouched — they still route to weather/time.
 
 ### 6. **Reminders**
+- Reminders are in memory by default; pass `--storage ~/.jarvis/reminders.json`
+  (or `VoiceAgent(storage_path=...)`) to keep them across sessions. Writes are
+  atomic and a corrupt file degrades to an empty list instead of crashing.
 - Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
   `show reminders`, `show me my reminders` (show); `clear reminders`,
   `clear all reminders` (clear); `delete reminder 2` / `delete the second reminder`
@@ -275,6 +279,7 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 ### Special Commands
 - `help` or `?` - Show help information
 - `reminders` - Show all reminders
+- `python agent.py --text-mode --storage ~/.jarvis/reminders.json` - Keep reminders between runs
 
 ## Usage Examples
 

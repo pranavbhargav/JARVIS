@@ -10,6 +10,7 @@ from voice_io import VoiceInput, VoiceOutput
 from nlp_engine import IntentRecognizer
 from action_executor import ActionExecutor
 from config import COMMANDS
+from storage import ReminderStore, DEFAULT_STORAGE_PATH
 
 # Setup logging
 logging.basicConfig(
@@ -27,6 +28,7 @@ class VoiceAgent:
         name: str = "JARVIS",
         use_voice: bool = True,
         enable_tts: Optional[bool] = None,
+        storage_path: Optional[Any] = None,
     ):
         """
         Initialize the voice agent
@@ -38,6 +40,10 @@ class VoiceAgent:
                 the same value as ``use_voice``: voice mode speaks aloud,
                 text mode is console-only and never initialises a TTS
                 engine (pass True to hear responses while typing).
+            storage_path: Where to persist reminders. ``None`` (default)
+                disables persistence (in-memory only, the historical
+                behaviour); pass a path (see ``storage.DEFAULT_STORAGE_PATH``)
+                to keep reminders across sessions.
         """
         self.name = name
         self.use_voice = use_voice
@@ -64,7 +70,11 @@ class VoiceAgent:
         # mutating config.COMMANDS or other agent instances.
         self.commands: Dict[str, Any] = deepcopy(COMMANDS)
         self.intent_recognizer = IntentRecognizer(commands=self.commands)
-        self.action_executor = ActionExecutor(self.voice_output, commands=self.commands)
+        self.action_executor = ActionExecutor(
+            self.voice_output,
+            commands=self.commands,
+            store=ReminderStore(storage_path),
+        )
         
         logger.info(f"Agent initialized in {'voice' if self.use_voice else 'text'} mode")
         self._print_header()
@@ -374,6 +384,12 @@ Examples:
         help="Agent name (default: JARVIS)"
     )
     parser.add_argument(
+        "--storage",
+        default=None,
+        help="Persist reminders to this JSON file (e.g. "
+             f"{DEFAULT_STORAGE_PATH})"
+    )
+    parser.add_argument(
         "--log-level",
         default="INFO",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
@@ -397,7 +413,12 @@ Examples:
 
     # Create and start agent
     logger.info(f"Creating agent: {args.name}")
-    agent = VoiceAgent(name=args.name, use_voice=not args.text_mode, enable_tts=enable_tts)
+    agent = VoiceAgent(
+        name=args.name,
+        use_voice=not args.text_mode,
+        enable_tts=enable_tts,
+        storage_path=args.storage,
+    )
     agent.start()
 
 

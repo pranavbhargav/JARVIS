@@ -17,6 +17,7 @@ from urllib.parse import quote, quote_plus
 from datetime import datetime, timedelta
 from typing import Optional, Dict, Any, Callable, List
 from config import COMMANDS
+from storage import ReminderStore
 from enum import Enum
 
 # Setup logging
@@ -88,7 +89,13 @@ class ActionExecutor:
         }
     }
     
-    def __init__(self, voice_output, commands: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self,
+        voice_output,
+        commands: Optional[Dict[str, Any]] = None,
+        store: Optional[ReminderStore] = None,
+        storage_path: Optional[os.PathLike] = None,
+    ):
         """
         Initialize ActionExecutor
 
@@ -99,6 +106,13 @@ class ActionExecutor:
                 mapping is used as-is (shared ownership) — ``VoiceAgent``
                 passes its own table so custom commands registered on the
                 agent are visible here too.
+            store: Optional :class:`storage.ReminderStore` used to persist
+                reminders across sessions. When omitted (and
+                ``storage_path`` is not given) reminders are in-memory
+                only, which is the historical behaviour.
+            storage_path: Convenience shortcut: build a ``ReminderStore``
+                for this path. Pass ``""`` to force a disabled store.
+                Ignored when ``store`` is supplied.
         """
         self.voice_output = voice_output
         self.commands = commands if commands is not None else deepcopy(COMMANDS)
@@ -111,8 +125,19 @@ class ActionExecutor:
         # register_custom_handler / register_action_handler).
         self.custom_handlers: Dict[str, Callable] = {}
         self.action_handlers_by_name: Dict[str, Callable] = {}
-        self.reminders: List[Dict[str, Any]] = []
-        self._next_reminder_id = 1  # monotonic; never reused after deletion
+        if store is not None:
+            self.store: ReminderStore = store
+        elif storage_path is not None:
+            self.store = ReminderStore(storage_path) if storage_path != "" else ReminderStore(None)
+        else:
+            self.store = ReminderStore(None)
+        self.reminders: List[Dict[str, Any]] = self._load_reminders()
+        # Monotonic; never reused after deletion. Continues past the
+        # highest ID restored from disk so a restart cannot hand out an
+        # ID that is still in use.
+        self._next_reminder_id = (
+            max((r["id"] for r in self.reminders if isinstance(r.get("id"), int)), default=0) + 1
+        )
         self.jokes: List[str] = self.DEFAULT_JOKES.copy()
         self.action_count = 0  # Track number of actions executed
         
@@ -134,6 +159,30 @@ class ActionExecutor:
         }
         
         logger.info("ActionExecutor initialized successfully")
+
+    def _load_reminders(self) -> List[Dict[str, Any]]:
+        """Restore persisted reminders, assigning IDs to any that lack one."""
+        loaded = self.store.load()
+        if not self.store.enabled or not loaded:
+            return loaded
+
+        highest = max(
+            (r["id"] for r in loaded if isinstance(r.get("id"), int)), default=0
+        )
+        next_id = highest + 1
+        for reminder in loaded:
+            if reminder.get("id") is None:
+                reminder["id"] = next_id
+                next_id += 1
+        logger.info(
+            f"Restored {len(loaded)} reminder(s) from {self.store.path}"
+        )
+        return loaded
+
+    def _persist_reminders(self) -> None:
+        """Write the current reminder list to the store (no-op if disabled)."""
+        if self.store.enabled:
+            self.store.save(self.reminders)
 
     def register_custom_handler(self, intent_name: str, handler: Callable) -> None:
         """Register a handler for one specific (custom) intent name.
@@ -349,6 +398,7 @@ class ActionExecutor:
             self._next_reminder_id += 1
 
             self.reminders.append(reminder)
+            self._persist_reminders()
             response = random.choice(intent_config["responses"]).format(data=reminder_text)
             self.voice_output.speak(response)
             logger.info(f"Reminder set: {reminder_text} (ID: {reminder['id']})")
@@ -386,6 +436,7 @@ class ActionExecutor:
         try:
             count = len(self.reminders)
             self.reminders.clear()
+            self._persist_reminders()
             if count:
                 message = f"Cleared {count} reminder(s)."
             else:
@@ -641,6 +692,7 @@ class ActionExecutor:
         try:
             count = len(self.reminders)
             self.reminders.clear()
+            self._persist_reminders()
             logger.info(f"All reminders cleared ({count} total)")
         
         except Exception as e:
@@ -660,6 +712,7 @@ class ActionExecutor:
             for i, reminder in enumerate(self.reminders):
                 if reminder.get("id") == reminder_id:
                     self.reminders.pop(i)
+                    self._persist_reminders()
                     logger.info(f"Reminder {reminder_id} cleared")
                     return True
             

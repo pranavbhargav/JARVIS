@@ -3,10 +3,14 @@ Test Suite for JARVIS Voice Agent
 Verifies all components are working correctly
 """
 
+import json
+import os
 import sys
+import tempfile
 import threading
 import types
 import unittest
+from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 from nlp_engine import IntentRecognizer
@@ -687,6 +691,98 @@ class TestTargetedReminderDeletion(unittest.TestCase):
         self.assertEqual(len(self.executor.get_reminders()), 1)
 
 
+class TestReminderPersistence(unittest.TestCase):
+    """Day 10: optional reminder persistence across sessions (storage.py)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = os.path.join(self.tmp.name, "nested", "reminders.json")
+
+    def test_reminders_survive_a_restart(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "buy milk"})
+        executor.execute("reminder", {"reminder_text": "call mom"})
+
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        texts = [r["text"] for r in restarted.get_reminders()]
+        self.assertEqual(texts, ["buy milk", "call mom"])
+        # IDs continue past restored ones: a new reminder must not reuse an ID.
+        restarted.execute("reminder", {"reminder_text": "pay rent"})
+        ids = [r["id"] for r in restarted.get_reminders()]
+        self.assertEqual(len(set(ids)), 3)
+        self.assertEqual(ids, [1, 2, 3])
+
+    def test_deletion_is_persisted(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        executor.execute("reminder", {"reminder_text": "two"})
+        executor.execute("delete_reminder", {"reminder_id": 1})
+
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual([r["text"] for r in restarted.get_reminders()], ["two"])
+
+    def test_clear_all_is_persisted(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        executor.execute("clear_reminders", {})
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual(restarted.get_reminders(), [])
+
+    def test_created_at_round_trips_as_datetime(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        restarted = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertIsInstance(restarted.get_reminders()[0]["created_at"], datetime)
+        # Still usable by the "created in the last hour" helper.
+        self.assertEqual(len(restarted.get_pending_reminders()), 1)
+
+    def test_corrupt_file_degrades_to_empty_list(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            handle.write("{not valid json")
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        self.assertEqual(executor.get_reminders(), [])
+        executor.execute("reminder", {"reminder_text": "recovered"})
+        self.assertEqual(len(executor.get_reminders()), 1)
+
+    def test_records_missing_ids_get_unique_ids(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as handle:
+            json.dump(
+                [
+                    {"text": "no id", "created_at": "2027-01-01T10:00:00"},
+                    {"id": 7, "text": "seven", "created_at": "2027-01-01T10:01:00"},
+                ],
+                handle,
+            )
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        by_text = {r["text"]: r["id"] for r in executor.get_reminders()}
+        self.assertEqual(by_text["seven"], 7)
+        self.assertIsNotNone(by_text["no id"])
+
+    def test_save_is_atomic_and_leaves_no_temp_files(self):
+        executor = ActionExecutor(MagicMock(), storage_path=self.path)
+        executor.execute("reminder", {"reminder_text": "one"})
+        directory = os.path.dirname(self.path)
+        self.assertEqual(os.listdir(directory), ["reminders.json"])
+
+    def test_persistence_is_off_by_default(self):
+        executor = ActionExecutor(MagicMock())
+        executor.execute("reminder", {"reminder_text": "only in memory"})
+        self.assertEqual(len(executor.get_reminders()), 1)
+        self.assertFalse(executor.store.enabled)
+        # No default-path state is created behind the caller's back.
+        self.assertFalse(executor.store.save(executor.get_reminders()))
+
+    def test_voice_agent_forwards_storage_path(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor") as executor_cls:
+            VoiceAgent(use_voice=False, storage_path=self.path)
+            _, kwargs = executor_cls.call_args
+            self.assertTrue(kwargs["store"].enabled)
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -710,6 +806,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
     suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
     suite.addTests(loader.loadTestsFromTestCase(TestTargetedReminderDeletion))
+    suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
