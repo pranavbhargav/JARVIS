@@ -1,136 +1,64 @@
-# JARVIS Quick Start Guide
+# JARVIS Quick Start
 
-## 🚀 Getting Started
-
-### Installation
-```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Optional: Install text-to-speech support
-sudo apt-get install espeak  # Ubuntu/Debian
-pip install pyaudio
-```
-
-### Running JARVIS
-
-#### Option 1: Text Mode (Recommended for Testing)
-```bash
-python agent.py --text-mode
-```
-
-#### Option 2: Voice Mode (Auto-fallback to Text if Unavailable)
-```bash
-python agent.py
-```
-*Note: If microphone/PyAudio not available, automatically switches to text mode*
-
-#### Option 3: With Custom Name
-```bash
-python agent.py --text-mode --name "Assistant"
-python agent.py --name "MyBot"
-```
-
-## 📋 Available Commands
-
-### Communication
-- **Greeting**: "Hello", "Hi", "Hey" 👋
-- **Goodbye**: "Bye", "Goodbye", "Exit", "Quit" 👋
-
-### Information
-- **Time**: "What time is it?", "Tell me the time" ⏰
-- **Date**: "What's the date?", "Today's date" 📅
-- **Weather**: "What's the weather?", "Temperature" 🌤️
-- **Search**: "Search for Python", "Find Python tutorials" 🔍
-
-### Productivity
-- **Reminders**: "Remind me to buy groceries", "Set reminder" 📝
-
-### System
-- **Open Apps**: "Open Chrome", "Launch Notepad", "Start VS Code" 💻
-  - Supported: chrome, firefox, vscode, notepad, calculator, spotify, vlc
-
-### Special Commands
-- **Help**: Type "help" or "?" for help 📖
-- **Reminders**: Type "reminders" to see all reminders 📋
-
-## 🎯 Quick Examples
+## Install
 
 ```bash
-# Run in text mode
-python agent.py --text-mode
-
-# You can then type:
-# >>> hello
-# JARVIS: Hi there! What do you need?
-
-# >>> what time is it
-# JARVIS: The current time is 02:44 PM
-
-# >>> search for python tutorials
-# JARVIS: Searching for python tutorials
-
-# >>> goodbye
-# JARVIS: See you later!
+git clone https://github.com/pranavbhargav/JARVIS.git
+cd JARVIS
+python -m venv venv
+source venv/bin/activate        # Windows: venv\Scripts\activate
+pip install .                   # installs deps + the `jarvis` command
 ```
 
-## 🔧 Configuration
+Voice mode additionally needs a microphone, PyAudio (with system
+PortAudio libraries), and — on Linux — espeak for speech output:
 
-Edit `config.py` to customize:
-- Command keywords
-- Agent responses
-- Speech settings
-- Confidence threshold
-
-Example:
-```python
-COMMANDS["greeting"] = {
-    "keywords": ["hello", "hi", "hey"],
-    "responses": ["Hello! I'm JARVIS."],
-    "action": "respond"
-}
-```
-
-## 📚 Learn More
-
-- **README.md** - Full documentation
-- **DEVELOPER_GUIDE.md** - Development guide
-- **INTEGRATION_GUIDE.md** - Integration examples
-- **example*.py** - Example scripts
-
-## ⚠️ Troubleshooting
-
-### Missing Dependencies
 ```bash
-pip install -r requirements.txt
+sudo apt-get install espeak portaudio19-dev   # Debian/Ubuntu
+pip install ".[voice]"
 ```
 
-### Text-to-Speech Not Working
+## Run
+
 ```bash
-# Ubuntu/Debian
-sudo apt-get install espeak
-
-# Then install PyAudio
-pip install pyaudio
+jarvis --text-mode              # console only; no mic/TTS initialised
+python agent.py --text-mode     # same, without installing
+jarvis                          # voice mode (falls back to text if no mic)
+jarvis --text-mode --tts        # text input, spoken replies
+jarvis --no-tts                 # voice input, console-only replies
 ```
 
-### Voice Input Not Working
-- Ensure microphone is connected
-- Install PyAudio: `pip install pyaudio`
-- Try text mode: `python agent.py --text-mode`
+## Try these (text mode)
 
-### Command Not Recognized
-- Check keywords in `config.py`
-- Try saying command more clearly
-- Use text mode to verify keywords
+- `hello`
+- `what time is it`
+- `what's the weather` *(needs internet; location is by public IP)*
+- `remind me to buy milk`
+- `show me my reminders`
+- `clear reminders`
+- `open notepad` *(if installed; see `ActionExecutor.APP_COMMANDS`)*
+- `search for python tutorials` *(opens your browser)*
+- `tell me a joke`
+- `help`, `goodbye`
 
-## 🚀 Next Steps
+## Examples
 
-1. **Try text mode**: `python agent.py --text-mode`
-2. **Explore examples**: `python example2_text_mode.py`
-3. **Add custom commands**: See DEVELOPER_GUIDE.md
-4. **Integrate with other apps**: See INTEGRATION_GUIDE.md
+| File | Shows |
+|------|-------|
+| `example1_basic_voice.py` | Voice-mode agent |
+| `example2_text_mode.py` | Text-mode agent |
+| `example3_custom_commands.py` | `add_custom_command()` with custom handlers |
+| `example4_advanced.py` | Subclassing `ActionExecutor` |
 
----
+## Tests
 
-**Happy coding! 🎉**
+```bash
+python -m unittest test_agent
+```
+
+## More
+
+- Full feature/usage docs: [README.md](README.md)
+- Extending JARVIS: [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)
+- Using JARVIS as a library: [INTEGRATION_GUIDE.md](INTEGRATION_GUIDE.md)
+- Daily improvement history: [DAILY_LOG.md](DAILY_LOG.md)

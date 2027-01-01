@@ -1,8 +1,18 @@
-SpeechRecognition==3.10.0
-pyttsx3==2.90
-nltk==3.8.1
-python-dotenv==1.0.0
-requests==2.31.0
-# Optional packages:
-# spacy==3.7.2  # Advanced NLP (optional)
-# pyaudio==0.2.13  # Audio input (requires system libs: apt install portaudio19-dev)
+# Runtime dependencies (kept in sync with pyproject.toml).
+# Version floors (>=) instead of old exact pins, so security/bugfix
+# updates in the transitive closure are not blocked.
+SpeechRecognition>=3.10.0
+pyttsx3>=2.90
+requests>=2.31.0
+
+# Optional:
+# PyAudio>=0.2.13  # REQUIRED for microphone input in voice mode
+#                  # (SpeechRecognition.Microphone needs it), but needs
+#                  # system libraries first, e.g. on Debian/Ubuntu:
+#                  #   sudo apt-get install portaudio19-dev
+#                  # Without it the agent auto-falls back to text mode.
+# espeak / espeak-ng # System library used by pyttsx3 on Linux for speech out.
+#
+# Removed in Day 7 cleanup: nltk and python-dotenv were pinned here but
+# never imported by the runtime code (only the setup wizard's optional
+# model-download prompts mentioned them).

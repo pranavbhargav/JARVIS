@@ -4,10 +4,12 @@ Main class that orchestrates the voice agent functionality
 """
 
 import logging
-from typing import Optional, Dict, Any
+from copy import deepcopy
+from typing import Callable, List, Optional, Dict, Any
 from voice_io import VoiceInput, VoiceOutput
 from nlp_engine import IntentRecognizer
 from action_executor import ActionExecutor
+from config import COMMANDS
 
 # Setup logging
 logging.basicConfig(
@@ -20,23 +22,33 @@ logger = logging.getLogger(__name__)
 class VoiceAgent:
     """Main voice agent class that orchestrates all components"""
     
-    def __init__(self, name: str = "JARVIS", use_voice: bool = True):
+    def __init__(
+        self,
+        name: str = "JARVIS",
+        use_voice: bool = True,
+        enable_tts: Optional[bool] = None,
+    ):
         """
         Initialize the voice agent
-        
+
         Args:
             name: Agent name
             use_voice: Whether to use voice I/O (True) or text I/O (False)
+            enable_tts: Whether to initialise speech output. Defaults to
+                the same value as ``use_voice``: voice mode speaks aloud,
+                text mode is console-only and never initialises a TTS
+                engine (pass True to hear responses while typing).
         """
         self.name = name
         self.use_voice = use_voice
+        self.enable_tts = use_voice if enable_tts is None else enable_tts
         self.running = False
         self.conversation_history: list = []
-        
+
         logger.info(f"Initializing {name} Voice Agent")
-        
+
         # Initialize components
-        self.voice_output = VoiceOutput()
+        self.voice_output = VoiceOutput(enabled=self.enable_tts)
         self.voice_input = VoiceInput() if use_voice else None
         
         # Auto-fallback to text mode if voice not available
@@ -46,12 +58,92 @@ class VoiceAgent:
             self.use_voice = False
             self.voice_input = None
         
-        self.intent_recognizer = IntentRecognizer()
-        self.action_executor = ActionExecutor(self.voice_output)
+        # Per-agent command table: a private deep copy of the global config,
+        # shared (by reference) with the recognizer and executor below so
+        # add_custom_command() updates all three at once without ever
+        # mutating config.COMMANDS or other agent instances.
+        self.commands: Dict[str, Any] = deepcopy(COMMANDS)
+        self.intent_recognizer = IntentRecognizer(commands=self.commands)
+        self.action_executor = ActionExecutor(self.voice_output, commands=self.commands)
         
         logger.info(f"Agent initialized in {'voice' if self.use_voice else 'text'} mode")
         self._print_header()
-    
+
+    def add_custom_command(
+        self,
+        intent_name: str,
+        keywords: List[str],
+        responses: List[str],
+        action: str,
+        handler: Optional[Callable] = None,
+    ) -> Dict[str, Any]:
+        """Register a custom command (intent) on this agent instance only.
+
+        This is the API documented in README/DEVELOPER_GUIDE and used by
+        ``example3_custom_commands.py`` / ``example4_advanced.py``.
+
+        Args:
+            intent_name: Name of the intent (new, or an existing one to override).
+            keywords: Non-empty list of trigger phrases.
+            responses: Non-empty list of response templates. Most built-in
+                handlers format them with ``{data}``; plain ``respond``
+                actions speak them verbatim.
+            action: A built-in ``ActionType`` value (e.g. ``"respond"``,
+                ``"tell_joke"``), a custom action name registered via
+                ``action_executor.register_action_handler()``, or any string
+                when ``handler`` is given.
+            handler: Optional callable ``handler(intent_config, parameters)``
+                invoked for this intent instead of the built-in dispatch.
+                Returning ``False`` signals failure.
+
+        Returns:
+            The stored intent configuration (a copy).
+
+        Raises:
+            ValueError: If any argument is missing/empty or ``handler``
+                is not callable.
+        """
+        if not isinstance(intent_name, str) or not intent_name.strip():
+            raise ValueError("intent_name must be a non-empty string")
+        for field_name, value in (("keywords", keywords), ("responses", responses)):
+            if (
+                not isinstance(value, (list, tuple))
+                or not value
+                or not all(isinstance(v, str) and v.strip() for v in value)
+            ):
+                raise ValueError(f"{field_name} must be a non-empty list of strings")
+        if not isinstance(action, str) or not action.strip():
+            raise ValueError("action must be a non-empty string")
+        if handler is not None and not callable(handler):
+            raise ValueError("handler must be callable or None")
+
+        intent_config: Dict[str, Any] = {
+            "keywords": list(keywords),
+            "responses": list(responses),
+            "action": action,
+        }
+        self.commands[intent_name] = intent_config
+
+        # If a component was replaced after construction (e.g.
+        # ``agent.action_executor = MyExecutor(...)``) it may hold its own
+        # command table — keep it in sync so recognition and execution agree.
+        for component in (self.intent_recognizer, self.action_executor):
+            component_commands = getattr(component, "commands", None)
+            if isinstance(component_commands, dict) and component_commands is not self.commands:
+                component_commands[intent_name] = deepcopy(intent_config)
+
+        if handler is not None:
+            register = getattr(self.action_executor, "register_custom_handler", None)
+            if register is None:
+                raise ValueError(
+                    "action_executor does not support register_custom_handler(); "
+                    "pass handler=None and use a built-in action"
+                )
+            register(intent_name, handler)
+
+        logger.info(f"Custom command registered: {intent_name} (action={action})")
+        return deepcopy(intent_config)
+
     def _print_header(self) -> None:
         """Print agent header"""
         print("\n" + "="*60)
@@ -93,29 +185,40 @@ class VoiceAgent:
         """Start the voice agent"""
         logger.info(f"Starting {self.name}")
         self.running = True
-        self.voice_output.speak(f"Hello! I'm {self.name}. How can I help you today?")
-        
-        while self.running:
-            try:
-                if self.use_voice:
-                    user_input = self.voice_input.listen()
-                else:
-                    user_input = self._get_text_input()
-                
-                if user_input is None:
-                    continue
-                
-                self._process_input(user_input)
-                
-            except KeyboardInterrupt:
-                logger.info("Keyboard interrupt received")
-                print("\n\n⏹️  Stopping agent...")
-                self.voice_output.speak(f"Goodbye! It was nice talking to you.")
-                self.running = False
-            except Exception as e:
-                logger.error(f"Unexpected error in main loop: {e}", exc_info=True)
-                print(f"❌ Error: {e}")
-                self.voice_output.speak("An error occurred. Please try again.")
+        try:
+            self.voice_output.speak(f"Hello! I'm {self.name}. How can I help you today?")
+
+            while self.running:
+                try:
+                    if self.use_voice:
+                        user_input = self.voice_input.listen()
+                    else:
+                        user_input = self._get_text_input()
+
+                    if user_input is None:
+                        continue
+
+                    self._process_input(user_input)
+
+                except KeyboardInterrupt:
+                    logger.info("Keyboard interrupt received")
+                    print("\n\n⏹️  Stopping agent...")
+                    self.voice_output.speak(f"Goodbye! It was nice talking to you.")
+                    self.running = False
+                except Exception as e:
+                    logger.error(f"Unexpected error in main loop: {e}", exc_info=True)
+                    print(f"❌ Error: {e}")
+                    self.voice_output.speak("An error occurred. Please try again.")
+        finally:
+            # Release the TTS engine on every exit path (goodbye intent,
+            # Ctrl-C, EOF). close() is idempotent and optional-method
+            # safe for replaced/mock outputs.
+            close = getattr(self.voice_output, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as e:
+                    logger.debug(f"Error closing voice output: {e}")
     
     def _get_text_input(self) -> Optional[str]:
         """Get text input from user (for text mode)"""
@@ -252,7 +355,18 @@ Examples:
     parser.add_argument(
         "--text-mode",
         action="store_true",
-        help="Run in text mode instead of voice mode"
+        help="Run in text mode instead of voice mode (console-only output "
+             "unless --tts is given)"
+    )
+    parser.add_argument(
+        "--tts",
+        action="store_true",
+        help="Enable speech output in text mode (voice mode enables it by default)"
+    )
+    parser.add_argument(
+        "--no-tts",
+        action="store_true",
+        help="Disable speech output even in voice mode"
     )
     parser.add_argument(
         "--name",
@@ -272,9 +386,18 @@ Examples:
     logging.getLogger().setLevel(args.log_level)
     logger.info(f"Logging level set to {args.log_level}")
     
+    # Speech output: on in voice mode, off in text mode unless --tts;
+    # --no-tts forces it off either way.
+    if args.no_tts:
+        enable_tts = False
+    elif args.text_mode:
+        enable_tts = args.tts
+    else:
+        enable_tts = True
+
     # Create and start agent
     logger.info(f"Creating agent: {args.name}")
-    agent = VoiceAgent(name=args.name, use_voice=not args.text_mode)
+    agent = VoiceAgent(name=args.name, use_voice=not args.text_mode, enable_tts=enable_tts)
     agent.start()
 
 

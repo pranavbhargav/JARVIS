@@ -3,8 +3,19 @@ Test Suite for JARVIS Voice Agent
 Verifies all components are working correctly
 """
 
+import sys
+import threading
+import types
 import unittest
+from unittest.mock import MagicMock, patch
+
 from nlp_engine import IntentRecognizer
+import action_executor as action_executor_module
+import agent as agent_module
+import voice_io as voice_io_module
+from action_executor import ActionExecutor
+from agent import VoiceAgent
+from voice_io import VoiceInput, VoiceOutput
 from config import COMMANDS
 
 
@@ -43,12 +54,63 @@ class TestIntentRecognizer(unittest.TestCase):
         params = self.recognizer.extract_parameters("search for python", "search")
         self.assertIn("query", params)
         self.assertIn("python", params["query"])
+
+    def test_search_query_strips_filler_words(self):
+        """'look up X' / 'search for X' should not leak 'up'/'for' into the query"""
+        params = self.recognizer.extract_parameters("look up python tutorials", "search")
+        self.assertEqual(params["query"], "python tutorials")
+
+        params = self.recognizer.extract_parameters("search for machine learning", "search")
+        self.assertEqual(params["query"], "machine learning")
+
+    def test_reminder_text_strips_filler_words(self):
+        """'remind me to X' should not leak 'me to' into the reminder text"""
+        params = self.recognizer.extract_parameters("remind me to buy groceries", "reminder")
+        self.assertEqual(params["reminder_text"], "buy groceries")
     
     def test_confidence_threshold(self):
         """Test confidence threshold"""
         intent, confidence, _ = self.recognizer.recognize_intent("xyz123")
         if intent is not None:
             self.assertGreater(confidence, 0.5)
+
+    # --- Day 2: single generic keywords must not hijack other intents ---
+
+    def test_today_in_sentence_is_not_date_intent(self):
+        """Bare 'today' used to make any sentence a date question"""
+        intent, _, _ = self.recognizer.recognize_intent("is it raining today")
+        self.assertIsNone(intent)
+
+    def test_find_restaurant_today_is_search(self):
+        intent, _, _ = self.recognizer.recognize_intent("find a restaurant today")
+        self.assertEqual(intent, "search")
+
+    def test_search_for_time_is_search_not_time(self):
+        intent, _, _ = self.recognizer.recognize_intent("search for time in python")
+        self.assertEqual(intent, "search")
+
+    def test_start_meeting_is_not_open_app(self):
+        """Bare 'start' used to route 'start the meeting' to open_app"""
+        intent, _, _ = self.recognizer.recognize_intent("start the meeting")
+        self.assertIsNone(intent)
+
+    def test_date_phrases_still_recognize(self):
+        for text in ("what is the date today", "what's today's date", "current date"):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "date", text)
+
+    def test_joke_about_time_is_joke(self):
+        intent, _, _ = self.recognizer.recognize_intent("tell me a joke about time")
+        self.assertEqual(intent, "joke")
+
+    def test_greeting_with_today(self):
+        intent, _, _ = self.recognizer.recognize_intent("how are you doing today")
+        self.assertEqual(intent, "greeting")
+
+    def test_weather_phrases_recognize(self):
+        for text in ("what's the weather", "tell me the weather", "weather"):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "weather", text)
 
 
 class TestConfiguration(unittest.TestCase):
@@ -90,6 +152,364 @@ class TestUtilities(unittest.TestCase):
         self.assertIn("morning", entities["time_references"])
 
 
+class TestCustomCommands(unittest.TestCase):
+    """Test VoiceAgent.add_custom_command (examples 3 and 4 relied on it)"""
+
+    def setUp(self):
+        self.agent = VoiceAgent(name="JARVIS", use_voice=False)
+        self.mock_voice = MagicMock()
+        self.agent.voice_output = self.mock_voice
+        self.agent.action_executor.voice_output = self.mock_voice
+
+    def test_custom_respond_command_is_recognized_and_executed(self):
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info", "computer info"],
+            responses=["Here is your system information"],
+            action="respond",
+        )
+        self.agent._process_input("system info")
+        self.mock_voice.speak.assert_any_call("Here is your system information")
+
+    def test_custom_command_does_not_mutate_global_config(self):
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info"],
+            responses=["info"],
+            action="respond",
+        )
+        self.assertNotIn("system_info", COMMANDS)
+        self.assertNotIn("system_info", IntentRecognizer().get_supported_intents())
+
+    def test_custom_handler_is_called(self):
+        calls = []
+
+        def handler(intent_config, parameters=None):
+            calls.append((intent_config, parameters))
+
+        self.agent.add_custom_command(
+            intent_name="system_info",
+            keywords=["system info"],
+            responses=["Here's your system information"],
+            action="get_system_info",
+            handler=handler,
+        )
+        self.agent._process_input("system info")
+        self.assertEqual(len(calls), 1)
+
+    def test_replaced_executor_stays_in_sync(self):
+        # Example 4 replaces agent.action_executor with a fresh executor
+        # that holds its own command table; add_custom_command must sync.
+        replacement_voice = MagicMock()
+        self.agent.action_executor = ActionExecutor(replacement_voice)
+        self.agent.add_custom_command(
+            intent_name="ping_test",
+            keywords=["ping test"],
+            responses=["pong"],
+            action="respond",
+        )
+        self.agent._process_input("ping test")
+        replacement_voice.speak.assert_any_call("pong")
+
+    def test_add_custom_command_validation(self):
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", [], ["r"], "respond")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], [], "respond")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], ["r"], "")
+        with self.assertRaises(ValueError):
+            self.agent.add_custom_command("x", ["k"], ["r"], "respond", handler="nope")
+
+
+class TestExecutorIsolation(unittest.TestCase):
+    """Per-instance state must not leak through class/global mutable state"""
+
+    def test_app_commands_are_instance_local(self):
+        executor1 = ActionExecutor(MagicMock())
+        executor1.add_application_command("myapp", "myapp.exe", "myapp")
+        executor2 = ActionExecutor(MagicMock())
+        self.assertNotIn("myapp", executor2.APP_COMMANDS)
+        self.assertNotIn("myapp", ActionExecutor.APP_COMMANDS)
+
+    def test_recognizer_commands_are_instance_local_by_default(self):
+        recognizer1 = IntentRecognizer()
+        recognizer1.commands["only_here"] = {
+            "keywords": ["only here"],
+            "responses": ["x"],
+            "action": "respond",
+        }
+        self.assertNotIn("only_here", IntentRecognizer().commands)
+        self.assertNotIn("only_here", COMMANDS)
+
+    def test_named_custom_action_handler(self):
+        commands = {
+            "system_info": {
+                "keywords": ["system info"],
+                "responses": ["info"],
+                "action": "get_system_info",
+            }
+        }
+        executor = ActionExecutor(MagicMock(), commands=commands)
+        seen = []
+        executor.register_action_handler(
+            "get_system_info", lambda cfg, params=None: seen.append(cfg)
+        )
+        self.assertTrue(executor.execute("system_info"))
+        self.assertEqual(len(seen), 1)
+
+    def test_unknown_intent_returns_false(self):
+        executor = ActionExecutor(MagicMock())
+        self.assertFalse(executor.execute("definitely_not_an_intent"))
+
+
+class TestReminders(unittest.TestCase):
+    """Day 3: show/clear intents, unique IDs, no phantom reminders"""
+
+    def setUp(self):
+        self.agent = VoiceAgent(name="JARVIS", use_voice=False)
+        self.mock_voice = MagicMock()
+        self.agent.voice_output = self.mock_voice
+        self.agent.action_executor.voice_output = self.mock_voice
+        self.executor = self.agent.action_executor
+
+    def spoken(self):
+        return [call.args[0] for call in self.mock_voice.speak.call_args_list]
+
+    def test_show_reminders_is_its_own_intent(self):
+        intent, _, _ = self.agent.intent_recognizer.recognize_intent("show reminders")
+        self.assertEqual(intent, "show_reminders")
+        intent, _, _ = self.agent.intent_recognizer.recognize_intent("show me my reminders")
+        self.assertEqual(intent, "show_reminders")
+
+    def test_show_reminders_does_not_create_a_reminder(self):
+        self.agent._process_input("remind me to buy milk")
+        self.mock_voice.reset_mock()
+        self.agent._process_input("show me my reminders")
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+        self.assertTrue(any("buy milk" in text for text in self.spoken()))
+
+    def test_clear_reminders_intent_clears_all(self):
+        self.agent._process_input("remind me to buy milk")
+        self.agent._process_input("remind me to call John")
+        self.mock_voice.reset_mock()
+        self.agent._process_input("clear all reminders")
+        self.assertEqual(self.executor.get_reminders(), [])
+        self.assertTrue(any("Cleared 2" in text for text in self.spoken()))
+
+    def test_bare_remind_creates_no_phantom_reminder(self):
+        self.executor.execute("reminder", {})
+        self.executor.execute("reminder", None)
+        self.assertEqual(self.executor.get_reminders(), [])
+        self.assertIn(
+            "What would you like me to remind you about?", self.spoken()
+        )
+
+    def test_reminder_ids_are_never_reused(self):
+        self.executor.execute("reminder", {"reminder_text": "a"})
+        self.executor.execute("reminder", {"reminder_text": "b"})
+        self.assertTrue(self.executor.clear_reminder_by_id(1))
+        self.executor.execute("reminder", {"reminder_text": "c"})
+        ids = [r["id"] for r in self.executor.get_reminders()]
+        self.assertEqual(ids, [2, 3])
+
+    def test_get_reminders_returns_a_copy(self):
+        self.executor.execute("reminder", {"reminder_text": "original"})
+        returned = self.executor.get_reminders()
+        returned.append({"id": 99, "text": "fake"})
+        returned[0]["text"] = "mutated"
+        stored = self.executor.get_reminders()
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0]["text"], "original")
+
+
+class TestHonestExecution(unittest.TestCase):
+    """Day 4: execute() must report failure (and not count) failed actions"""
+
+    def setUp(self):
+        self.voice = MagicMock()
+        self.executor = ActionExecutor(self.voice)
+
+    def test_successful_action_returns_true_and_counts(self):
+        self.assertTrue(self.executor.execute("time"))
+        self.assertEqual(self.executor.action_count, 1)
+
+    def test_unknown_app_returns_false_and_does_not_count(self):
+        self.assertFalse(self.executor.execute("open_app", {"app": "github"}))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_missing_parameters_return_false(self):
+        self.assertFalse(self.executor.execute("open_app", {}))
+        self.assertFalse(self.executor.execute("search", {}))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_non_dict_parameters_do_not_crash(self):
+        self.assertFalse(self.executor.execute("open_app", "not-a-dict"))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_search_checks_browser_result(self):
+        with patch.object(action_executor_module.webbrowser, "open", return_value=False):
+            self.assertFalse(self.executor.execute("search", {"query": "python"}))
+        self.assertEqual(self.executor.action_count, 0)
+
+        with patch.object(action_executor_module.webbrowser, "open", return_value=True) as opener:
+            self.assertTrue(self.executor.execute("search", {"query": "C++ & C#"}))
+            self.assertEqual(
+                opener.call_args.args[0],
+                "https://www.google.com/search?q=C%2B%2B+%26+C%23",
+            )
+        self.assertEqual(self.executor.action_count, 1)
+
+    def test_weather_without_requests_fails_cleanly(self):
+        # None in sys.modules makes `import requests` raise ImportError;
+        # this used to surface as UnboundLocalError from the except clause.
+        with patch.dict(sys.modules, {"requests": None}):
+            result = self.executor._handle_get_weather(
+                self.executor.commands["weather"]
+            )
+        self.assertFalse(result)
+        self.voice.speak.assert_called_with(
+            "Sorry, I couldn't fetch weather information."
+        )
+
+
+class TestAppEntities(unittest.TestCase):
+    """Day 5: whole-word app matching, utterance order, aligned app lists"""
+
+    def setUp(self):
+        self.recognizer = IntentRecognizer()
+
+    def test_substring_of_word_is_not_an_app(self):
+        # "git" inside "github"/"digital" used to be extracted as an app
+        self.assertEqual(self.recognizer._extract_app_names("open github"), [])
+        self.assertEqual(self.recognizer._extract_app_names("open digital marketing"), [])
+
+    def test_apps_are_returned_in_utterance_order(self):
+        self.assertEqual(
+            self.recognizer._extract_app_names("open firefox and chrome"),
+            ["firefox", "chrome"],
+        )
+        params = self.recognizer.extract_parameters("open firefox and chrome", "open_app")
+        self.assertEqual(params["app"], "firefox")
+
+    def test_vscode_aliases(self):
+        for text in ("open vscode", "open visual studio code", "open vs code"):
+            self.assertEqual(self.recognizer._extract_app_names(text), ["vscode"], text)
+
+    def test_extracted_apps_are_all_openable(self):
+        # Extractor and executor lists used to disagree (browser/python/git
+        # extracted but not openable).
+        self.assertLessEqual(
+            set(IntentRecognizer._APP_ALIASES.values()),
+            set(ActionExecutor.APP_COMMANDS),
+        )
+        for text in ("open browser", "open python"):
+            self.assertEqual(self.recognizer._extract_app_names(text), [], text)
+
+    def test_email_regex_rejects_pipe_in_tld(self):
+        entities = self.recognizer.extract_entities("mail a@b.c|d")
+        self.assertEqual(entities["email_addresses"], [])
+        entities = self.recognizer.extract_entities("mail a@b.com")
+        self.assertEqual(entities["email_addresses"], ["a@b.com"])
+
+
+class TestVoiceIO(unittest.TestCase):
+    """Day 6: timeouts are quiet, noise calibration once, async speech
+    actually speaks, TTS can be disabled/closed, text mode stays silent"""
+
+    def _fake_sr(self):
+        class WaitTimeoutError(Exception):
+            pass
+
+        class UnknownValueError(Exception):
+            pass
+
+        class RequestError(Exception):
+            pass
+
+        fake = types.SimpleNamespace(
+            WaitTimeoutError=WaitTimeoutError,
+            UnknownValueError=UnknownValueError,
+            RequestError=RequestError,
+        )
+        return fake, WaitTimeoutError
+
+    def _bare_voice_input(self):
+        voice_input = VoiceInput.__new__(VoiceInput)
+        voice_input.voice_available = True
+        voice_input._noise_adjusted = False
+        voice_input.recognizer = MagicMock()
+        voice_input.microphone = MagicMock()
+        voice_input.microphone.__enter__.return_value = "SOURCE"
+        return voice_input
+
+    def _bare_voice_output(self):
+        output = VoiceOutput.__new__(VoiceOutput)
+        output.enabled = True
+        output._speak_lock = threading.Lock()
+        output.engine = MagicMock()
+        output.tts_available = True
+        return output
+
+    def test_listen_timeout_returns_none_quietly(self):
+        fake_sr, wait_timeout = self._fake_sr()
+        voice_input = self._bare_voice_input()
+        voice_input.recognizer.listen.side_effect = wait_timeout("no speech")
+        with patch.object(voice_io_module, "sr", fake_sr), patch.object(
+            voice_io_module, "SR_AVAILABLE", True
+        ):
+            self.assertIsNone(voice_input.listen())
+
+    def test_ambient_noise_adjusted_only_once(self):
+        fake_sr, _ = self._fake_sr()
+        voice_input = self._bare_voice_input()
+        voice_input.recognizer.listen.return_value = "AUDIO"
+        voice_input.recognizer.recognize_google.return_value = "hello there"
+        with patch.object(voice_io_module, "sr", fake_sr), patch.object(
+            voice_io_module, "SR_AVAILABLE", True
+        ):
+            self.assertEqual(voice_input.listen(), "hello there")
+            self.assertEqual(voice_input.listen(), "hello there")
+        self.assertEqual(
+            voice_input.recognizer.adjust_for_ambient_noise.call_count, 1
+        )
+
+    def test_speak_async_actually_speaks(self):
+        output = self._bare_voice_output()
+        thread = output.speak_async("async hello")
+        self.assertIsNotNone(thread)
+        thread.join(timeout=2)
+        output.engine.say.assert_called_once_with("async hello")
+        output.engine.runAndWait.assert_called_once_with()
+
+    def test_close_stops_engine_and_is_idempotent(self):
+        output = self._bare_voice_output()
+        engine = output.engine
+        output.close()
+        output.close()
+        engine.stop.assert_called_once_with()
+        self.assertIsNone(output.engine)
+        self.assertFalse(output.tts_available)
+        output.speak("console only now")  # must not raise / touch engine
+
+    def test_disabled_tts_creates_no_engine(self):
+        output = VoiceOutput(enabled=False)
+        self.assertIsNone(output.engine)
+        self.assertFalse(output.tts_available)
+        output.speak("hello console")  # console only, no crash
+
+    def test_text_mode_agent_does_not_enable_tts_by_default(self):
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=False)
+            voice_output.assert_called_once_with(enabled=False)
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=False, enable_tts=True)
+            voice_output.assert_called_once_with(enabled=True)
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=True, enable_tts=False)
+            voice_output.assert_called_once_with(enabled=False)
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -106,6 +526,12 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestIntentRecognizer))
     suite.addTests(loader.loadTestsFromTestCase(TestConfiguration))
     suite.addTests(loader.loadTestsFromTestCase(TestUtilities))
+    suite.addTests(loader.loadTestsFromTestCase(TestCustomCommands))
+    suite.addTests(loader.loadTestsFromTestCase(TestExecutorIsolation))
+    suite.addTests(loader.loadTestsFromTestCase(TestReminders))
+    suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
+    suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
+    suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

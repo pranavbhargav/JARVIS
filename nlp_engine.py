@@ -5,6 +5,7 @@ Handles natural language processing and intent recognition
 
 import re
 import logging
+from copy import deepcopy
 from difflib import SequenceMatcher
 from typing import Tuple, Dict, List, Any, Optional
 from config import COMMANDS, CONFIDENCE_THRESHOLD
@@ -16,10 +17,20 @@ logger = logging.getLogger(__name__)
 class IntentRecognizer:
     """Recognizes user intent from text input using NLP techniques"""
     
-    def __init__(self):
-        """Initialize intent recognizer with commands from config"""
-        self.commands = COMMANDS
-        logger.info(f"IntentRecognizer initialized with {len(COMMANDS)} commands")
+    def __init__(self, commands: Optional[Dict[str, Any]] = None):
+        """Initialize intent recognizer.
+
+        Args:
+            commands: Optional command table. When omitted, a private deep
+                copy of ``config.COMMANDS`` is used so registering a custom
+                command on one recognizer never leaks into other instances
+                or into the global config. When supplied, the mapping is
+                used as-is (shared ownership) — ``VoiceAgent`` passes its
+                own table here so the recognizer and executor stay in sync
+                when ``VoiceAgent.add_custom_command`` is called.
+        """
+        self.commands = commands if commands is not None else deepcopy(COMMANDS)
+        logger.info(f"IntentRecognizer initialized with {len(self.commands)} commands")
     
     def extract_entities(self, text: str) -> Dict[str, List[str]]:
         """Extract entities from user text"""
@@ -37,17 +48,44 @@ class IntentRecognizer:
             logger.error(f"Error extracting entities: {e}")
             return {}
     
+    # Alias phrase -> canonical app name. Canonical names must stay in
+    # sync with ActionExecutor.APP_COMMANDS keys: every name returned
+    # here must be openable there. ("browser"/"python"/"git" were removed
+    # — the executor has no command for them, so they were recognised
+    # and then guaranteed to fail with "I don't know how to open…".)
+    _APP_ALIASES = {
+        "notepad": "notepad",
+        "calculator": "calculator",
+        "chrome": "chrome",
+        "firefox": "firefox",
+        "vscode": "vscode",
+        "visual studio code": "vscode",
+        "vs code": "vscode",
+        "terminal": "terminal",
+        "spotify": "spotify",
+        "vlc": "vlc",
+    }
+
     def _extract_app_names(self, text: str) -> List[str]:
-        """Extract application names from text"""
-        common_apps = [
-            "notepad", "calculator", "browser", "chrome", "firefox",
-            "vscode", "spotify", "vlc", "terminal", "python", "git"
-        ]
-        found = []
+        """Extract application names from text, in utterance order.
+
+        Matches whole words/phrases only (word boundaries), so
+        "github" does not match "git" and "digital" does not either.
+        Results are ordered by where they appear in the text, not by
+        list order, and de-duplicated.
+        """
         text_lower = text.lower()
-        for app in common_apps:
-            if app in text_lower:
-                found.append(app)
+        matches = []
+        for alias, canonical in self._APP_ALIASES.items():
+            match = re.search(rf"\b{re.escape(alias)}\b", text_lower)
+            if match:
+                matches.append((match.start(), canonical))
+        matches.sort(key=lambda item: item[0])
+
+        found = []
+        for _, canonical in matches:
+            if canonical not in found:
+                found.append(canonical)
         return found
     
     def _extract_time_refs(self, text: str) -> List[str]:
@@ -65,7 +103,10 @@ class IntentRecognizer:
     
     def _extract_emails(self, text: str) -> List[str]:
         """Extract email addresses from text"""
-        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b'
+        # NOTE: character class is [A-Za-z], not [A-Z|a-z] — the old
+        # pattern treated "|" as a literal TLD character and matched
+        # addresses like "a@b.c|d".
+        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'
         return re.findall(email_pattern, text)
     
     def _extract_urls(self, text: str) -> List[str]:
@@ -85,9 +126,10 @@ class IntentRecognizer:
             best_intent = None
             best_confidence = 0.0
             best_specificity = 0
-            
+            best_position = None
+
             logger.debug(f"Recognizing intent for: {user_text_normalized}")
-            
+
             for intent_name, intent_config in self.commands.items():
                 confidence = self._calculate_intent_confidence(
                     user_text_normalized,
@@ -97,14 +139,31 @@ class IntentRecognizer:
                     user_text_normalized,
                     intent_config["keywords"]
                 )
-                
-                # Update best match if this is better
-                if confidence > best_confidence or (
-                    confidence == best_confidence and specificity > best_specificity
+                position = self._first_match_position(
+                    user_text_normalized,
+                    intent_config["keywords"]
+                )
+
+                # Update best match if this is better. Tie-break order:
+                # confidence, then specificity (longer phrases win), then
+                # earliest match in the sentence — a command verb at the
+                # start ("search for time...") should beat a noun later
+                # in the sentence ("...time..."), instead of whichever
+                # intent happens to come first in config order.
+                if (
+                    confidence > best_confidence
+                    or (confidence == best_confidence and specificity > best_specificity)
+                    or (
+                        confidence == best_confidence
+                        and specificity == best_specificity
+                        and position is not None
+                        and (best_position is None or position < best_position)
+                    )
                 ):
                     best_confidence = confidence
                     best_intent = intent_name
                     best_specificity = specificity
+                    best_position = position
             
             if best_confidence >= CONFIDENCE_THRESHOLD:
                 logger.info(
@@ -153,6 +212,17 @@ class IntentRecognizer:
             logger.error(f"Error calculating confidence: {e}")
             return 0.0
     
+    def _first_match_position(self, text: str, keywords: List[str]) -> Optional[int]:
+        """Return the earliest character offset where any keyword matches
+        as a whole phrase, or None if no keyword matches exactly."""
+        text_lower = text.lower()
+        positions = []
+        for keyword in keywords:
+            match = re.search(rf"\b{re.escape(keyword.lower())}\b", text_lower)
+            if match:
+                positions.append(match.start())
+        return min(positions) if positions else None
+
     def _calculate_specificity(self, text: str, keywords: List[str]) -> int:
         """Calculate how specific the intent match is based on keyword match size"""
         try:
@@ -171,6 +241,30 @@ class IntentRecognizer:
             logger.error(f"Error calculating specificity: {e}")
             return 0
     
+    # Trigger phrases for parameter extraction, longest-first so multi-word
+    # triggers (e.g. "remind me to") are consumed whole instead of leaving
+    # leftover filler words ("me to ...") in the extracted text.
+    _REMINDER_TRIGGERS = [
+        "set a reminder for", "set a reminder to", "set reminder for",
+        "remind me to", "remind me about", "remind me", "remember to",
+        "reminder", "remember", "remind",
+    ]
+    _SEARCH_TRIGGERS = [
+        "search the web for", "look up", "look for", "search for",
+        "find information about", "find information on", "search",
+        "find", "lookup",
+    ]
+
+    def _extract_after_trigger(self, text: str, triggers: List[str]) -> Optional[str]:
+        """Find the longest matching trigger phrase and return the text after it, trimmed."""
+        text_lower = text.lower()
+        for trigger in sorted(triggers, key=len, reverse=True):
+            match = re.search(rf"\b{re.escape(trigger)}\b\s*", text_lower)
+            if match:
+                remainder = text[match.end():].strip()
+                return remainder or None
+        return None
+
     def extract_parameters(self, user_text: str, intent_name: str) -> Dict[str, Any]:
         """Extract specific parameters based on intent"""
         try:
@@ -184,27 +278,15 @@ class IntentRecognizer:
                     logger.debug(f"Extracted app parameter: {params['app']}")
             
             elif intent_name == "reminder":
-                # Extract reminder text
-                words = user_text.split()
-                reminder_start = -1
-                for i, word in enumerate(words):
-                    if word.lower() in ["remind", "reminder", "remember"]:
-                        reminder_start = i + 1
-                        break
-                if reminder_start != -1 and reminder_start < len(words):
-                    params["reminder_text"] = " ".join(words[reminder_start:])
+                reminder_text = self._extract_after_trigger(user_text, self._REMINDER_TRIGGERS)
+                if reminder_text:
+                    params["reminder_text"] = reminder_text
                     logger.debug(f"Extracted reminder: {params['reminder_text']}")
             
             elif intent_name == "search":
-                # Extract search query
-                words = user_text.split()
-                search_start = -1
-                for i, word in enumerate(words):
-                    if word.lower() in ["search", "find", "look", "lookup"]:
-                        search_start = i + 1
-                        break
-                if search_start != -1 and search_start < len(words):
-                    params["query"] = " ".join(words[search_start:])
+                query = self._extract_after_trigger(user_text, self._SEARCH_TRIGGERS)
+                if query:
+                    params["query"] = query
                     logger.debug(f"Extracted search query: {params['query']}")
             
             return params

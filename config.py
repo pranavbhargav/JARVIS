@@ -37,32 +37,70 @@ COMMANDS = {
         "action": "tell_joke"
     },
     "time": {
-        "keywords": ["time", "what time", "current time", "tell me time"],
+        "keywords": [
+            "time", "what time", "what time is it", "current time",
+            "tell me time", "tell me the time"
+        ],
         "responses": ["The current time is {data}"],
         "action": "get_time"
     },
     "weather": {
-        "keywords": ["weather", "how is weather", "temperature"],
+        "keywords": [
+            "weather", "temperature", "what's the weather", "whats the weather",
+            "what is the weather", "how is the weather", "how is weather",
+            "tell me the weather", "what's the temperature"
+        ],
         "responses": ["The weather information is {data}"],
         "action": "get_weather"
     },
     "date": {
-        "keywords": ["date", "what date", "today", "current date"],
+        # NOTE: no bare "today" keyword. It made any sentence containing
+        # "today" ("is it raining today?") score 1.0 for the date intent.
+        # Phrase forms cover the legitimate ways of asking for the date.
+        "keywords": [
+            "date", "what date", "what is the date", "current date",
+            "today's date", "what day is it"
+        ],
         "responses": ["Today's date is {data}"],
         "action": "get_date"
     },
     "reminder": {
-        "keywords": ["remind", "set reminder", "remember", "reminder", "show reminders"],
+        "keywords": [
+            "remind", "remind me", "set reminder", "set a reminder",
+            "remember", "reminder"
+        ],
         "responses": ["Reminder set: {data}"],
         "action": "set_reminder"
     },
+    "show_reminders": {
+        "keywords": [
+            "show reminders", "show me my reminders", "show my reminders",
+            "list reminders", "what are my reminders"
+        ],
+        "responses": ["{data}"],
+        "action": "show_reminders"
+    },
+    "clear_reminders": {
+        "keywords": [
+            "clear reminders", "clear all reminders", "clear my reminders",
+            "delete reminders", "remove reminders", "delete all reminders"
+        ],
+        "responses": ["{data}"],
+        "action": "clear_reminders"
+    },
     "open_app": {
-        "keywords": ["open", "launch", "start"],
+        # NOTE: no bare "start" keyword ("start the meeting" was being
+        # routed to open_app with no application).
+        "keywords": ["open", "launch"],
         "responses": ["Opening {data}."],
         "action": "open_application"
     },
     "search": {
-        "keywords": ["search", "find", "look up", "look for"],
+        "keywords": [
+            "search", "search for", "search the web for", "find",
+            "find information about", "find information on",
+            "look up", "look for"
+        ],
         "responses": ["Searching for {data}."],
         "action": "search_web"
     },
