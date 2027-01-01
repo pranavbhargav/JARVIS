@@ -3,10 +3,12 @@ Test Suite for JARVIS Voice Agent
 Verifies all components are working correctly
 """
 
+import sys
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from nlp_engine import IntentRecognizer
+import action_executor as action_executor_module
 from action_executor import ActionExecutor
 from agent import VoiceAgent
 from config import COMMANDS
@@ -316,6 +318,56 @@ class TestReminders(unittest.TestCase):
         self.assertEqual(stored[0]["text"], "original")
 
 
+class TestHonestExecution(unittest.TestCase):
+    """Day 4: execute() must report failure (and not count) failed actions"""
+
+    def setUp(self):
+        self.voice = MagicMock()
+        self.executor = ActionExecutor(self.voice)
+
+    def test_successful_action_returns_true_and_counts(self):
+        self.assertTrue(self.executor.execute("time"))
+        self.assertEqual(self.executor.action_count, 1)
+
+    def test_unknown_app_returns_false_and_does_not_count(self):
+        self.assertFalse(self.executor.execute("open_app", {"app": "github"}))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_missing_parameters_return_false(self):
+        self.assertFalse(self.executor.execute("open_app", {}))
+        self.assertFalse(self.executor.execute("search", {}))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_non_dict_parameters_do_not_crash(self):
+        self.assertFalse(self.executor.execute("open_app", "not-a-dict"))
+        self.assertEqual(self.executor.action_count, 0)
+
+    def test_search_checks_browser_result(self):
+        with patch.object(action_executor_module.webbrowser, "open", return_value=False):
+            self.assertFalse(self.executor.execute("search", {"query": "python"}))
+        self.assertEqual(self.executor.action_count, 0)
+
+        with patch.object(action_executor_module.webbrowser, "open", return_value=True) as opener:
+            self.assertTrue(self.executor.execute("search", {"query": "C++ & C#"}))
+            self.assertEqual(
+                opener.call_args.args[0],
+                "https://www.google.com/search?q=C%2B%2B+%26+C%23",
+            )
+        self.assertEqual(self.executor.action_count, 1)
+
+    def test_weather_without_requests_fails_cleanly(self):
+        # None in sys.modules makes `import requests` raise ImportError;
+        # this used to surface as UnboundLocalError from the except clause.
+        with patch.dict(sys.modules, {"requests": None}):
+            result = self.executor._handle_get_weather(
+                self.executor.commands["weather"]
+            )
+        self.assertFalse(result)
+        self.voice.speak.assert_called_with(
+            "Sorry, I couldn't fetch weather information."
+        )
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -335,6 +387,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestCustomCommands))
     suite.addTests(loader.loadTestsFromTestCase(TestExecutorIsolation))
     suite.addTests(loader.loadTestsFromTestCase(TestReminders))
+    suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
