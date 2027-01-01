@@ -4,6 +4,7 @@ Handles speech recognition and text-to-speech
 """
 
 import logging
+import threading
 from typing import Optional
 
 try:
@@ -34,6 +35,7 @@ class VoiceInput:
         self.recognizer = None
         self.microphone = None
         self.voice_available = False
+        self._noise_adjusted = False
         
         if not SR_AVAILABLE:
             logger.warning("SpeechRecognition module not available")
@@ -65,45 +67,57 @@ class VoiceInput:
             logger.error("Microphone not available")
             print("❌ Microphone not available. Use text mode.")
             return None
-        
+
         try:
             with self.microphone as source:
                 print("🎤 Listening...")
-                logger.debug("Adjusting for ambient noise")
-                self.recognizer.adjust_for_ambient_noise(source, duration=1)
-                
+                # Ambient-noise calibration is expensive (~1s) and only
+                # needs to happen once per session, not before every
+                # utterance as it did before.
+                if not getattr(self, "_noise_adjusted", False):
+                    logger.debug("Adjusting for ambient noise")
+                    self.recognizer.adjust_for_ambient_noise(source, duration=1)
+                    self._noise_adjusted = True
+
                 timeout_val = timeout or SPEECH_RECOGNITION["timeout"]
                 phrase_limit = SPEECH_RECOGNITION["phrase_time_limit"]
-                
+
                 audio = self.recognizer.listen(
                     source,
                     timeout=timeout_val,
                     phrase_time_limit=phrase_limit
                 )
-            
+
             print("⏳ Processing audio...")
             logger.debug("Recognizing speech with Google API")
-            
+
             text = self.recognizer.recognize_google(
                 audio,
                 language=SPEECH_RECOGNITION["language"]
             )
-            
+
             logger.info(f"Speech recognized: {text}")
             print(f"📝 You said: {text}")
             return text
-        
-        except sr.UnknownValueError:
-            logger.warning("Speech not understood")
-            print("❌ Sorry, I didn't catch that. Could you repeat?")
-            return None
-        
-        except sr.RequestError as e:
-            logger.error(f"Speech recognition service error: {e}")
-            print(f"❌ Speech recognition error: {e}")
-            return None
-        
+
         except Exception as e:
+            # Single handler with isinstance checks (guarded by
+            # SR_AVAILABLE) instead of `except sr....` clauses: those
+            # evaluate `sr.<attr>` even when sr is None if some other
+            # error path is taken, masking the original error. A wait
+            # timeout is routine silence, not an error — handle quietly.
+            if SR_AVAILABLE and isinstance(e, sr.WaitTimeoutError):
+                logger.debug("No speech detected within timeout")
+                print("🎤 Didn't hear anything — still listening…")
+                return None
+            if SR_AVAILABLE and isinstance(e, sr.UnknownValueError):
+                logger.warning("Speech not understood")
+                print("❌ Sorry, I didn't catch that. Could you repeat?")
+                return None
+            if SR_AVAILABLE and isinstance(e, sr.RequestError):
+                logger.error(f"Speech recognition service error: {e}")
+                print(f"❌ Speech recognition error: {e}")
+                return None
             logger.error(f"Unexpected error during listening: {e}", exc_info=True)
             print(f"❌ Error: {e}")
             return None
@@ -131,11 +145,25 @@ class VoiceInput:
 class VoiceOutput:
     """Handles text-to-speech output with error handling"""
     
-    def __init__(self):
-        """Initialize text-to-speech engine"""
+    def __init__(self, enabled: bool = True):
+        """Initialize text-to-speech engine.
+
+        Args:
+            enabled: When False, no TTS engine is created at all (used
+                for --text-mode, which previously still initialised
+                pyttsx3/espeak and printed install warnings even though
+                only console output was wanted). speak() then prints
+                to the console only.
+        """
+        self.enabled = enabled
+        self._speak_lock = threading.Lock()
         self.engine = None
         self.tts_available = False
-        
+
+        if not enabled:
+            logger.info("Text-to-speech disabled; console output only")
+            return
+
         if not TTS_AVAILABLE:
             logger.warning("pyttsx3 module not available")
             print("⚠️  Install pyttsx3: pip install pyttsx3")
@@ -177,37 +205,55 @@ class VoiceOutput:
         try:
             print(f"🗣️  JARVIS: {text}")
             logger.debug(f"Speaking: {text}")
-            
+
             if not self.tts_available or self.engine is None:
                 logger.debug("TTS not available, output to console only")
                 return
-            
-            self.engine.say(text)
-            self.engine.runAndWait()
-        
+
+            # Serialize engine access: speak_async() runs speak() on a
+            # worker thread, and pyttsx3 engines are not thread-safe.
+            with self._speak_lock:
+                if self.engine is None:  # closed while waiting for lock
+                    return
+                self.engine.say(text)
+                self.engine.runAndWait()
+
         except Exception as e:
             logger.error(f"Text-to-speech error: {e}")
             print(f"❌ TTS error: {e}")
     
-    def speak_async(self, text: str) -> None:
+    def speak_async(self, text: str) -> Optional[threading.Thread]:
         """
         Speak text asynchronously (non-blocking)
-        
+
+        Previously this only queued ``engine.say()`` without ever
+        running the pyttsx3 loop, so async speech silently never
+        happened. It now runs the normal (locked) speak() path on a
+        daemon worker thread.
+
         Args:
             text: Text to speak
+
+        Returns:
+            The worker thread (join it to wait for completion), or
+            None if TTS is unavailable/disabled.
         """
         try:
-            print(f"🗣️  JARVIS: {text}")
-            logger.debug(f"Speaking (async): {text}")
-            
             if not self.tts_available or self.engine is None:
-                return
-            
-            self.engine.say(text)
-            # Don't wait for completion in async mode
-        
+                # Still show the text, matching speak()'s console output.
+                print(f"🗣️  JARVIS: {text}")
+                return None
+
+            logger.debug(f"Speaking (async): {text}")
+            thread = threading.Thread(
+                target=self.speak, args=(text,), daemon=True, name="jarvis-tts"
+            )
+            thread.start()
+            return thread
+
         except Exception as e:
             logger.error(f"Async TTS error: {e}")
+            return None
     
     def set_voice_gender(self, gender: str = "male") -> None:
         """
@@ -268,3 +314,25 @@ class VoiceOutput:
     def is_available(self) -> bool:
         """Check if TTS is available"""
         return self.tts_available
+
+    def close(self) -> None:
+        """Stop the TTS engine and release it. Idempotent and terminal:
+        after close(), speak() falls back to console-only output."""
+        try:
+            with self._speak_lock:
+                if self.engine is not None:
+                    try:
+                        self.engine.stop()
+                    except Exception as e:
+                        logger.debug(f"Error stopping TTS engine: {e}")
+                    finally:
+                        self.engine = None
+                self.tts_available = False
+        except Exception as e:
+            logger.debug(f"Error closing TTS output: {e}")
+
+    def __enter__(self) -> "VoiceOutput":
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback) -> None:
+        self.close()

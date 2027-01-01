@@ -4,13 +4,18 @@ Verifies all components are working correctly
 """
 
 import sys
+import threading
+import types
 import unittest
 from unittest.mock import MagicMock, patch
 
 from nlp_engine import IntentRecognizer
 import action_executor as action_executor_module
+import agent as agent_module
+import voice_io as voice_io_module
 from action_executor import ActionExecutor
 from agent import VoiceAgent
+from voice_io import VoiceInput, VoiceOutput
 from config import COMMANDS
 
 
@@ -408,6 +413,103 @@ class TestAppEntities(unittest.TestCase):
         self.assertEqual(entities["email_addresses"], ["a@b.com"])
 
 
+class TestVoiceIO(unittest.TestCase):
+    """Day 6: timeouts are quiet, noise calibration once, async speech
+    actually speaks, TTS can be disabled/closed, text mode stays silent"""
+
+    def _fake_sr(self):
+        class WaitTimeoutError(Exception):
+            pass
+
+        class UnknownValueError(Exception):
+            pass
+
+        class RequestError(Exception):
+            pass
+
+        fake = types.SimpleNamespace(
+            WaitTimeoutError=WaitTimeoutError,
+            UnknownValueError=UnknownValueError,
+            RequestError=RequestError,
+        )
+        return fake, WaitTimeoutError
+
+    def _bare_voice_input(self):
+        voice_input = VoiceInput.__new__(VoiceInput)
+        voice_input.voice_available = True
+        voice_input._noise_adjusted = False
+        voice_input.recognizer = MagicMock()
+        voice_input.microphone = MagicMock()
+        voice_input.microphone.__enter__.return_value = "SOURCE"
+        return voice_input
+
+    def _bare_voice_output(self):
+        output = VoiceOutput.__new__(VoiceOutput)
+        output.enabled = True
+        output._speak_lock = threading.Lock()
+        output.engine = MagicMock()
+        output.tts_available = True
+        return output
+
+    def test_listen_timeout_returns_none_quietly(self):
+        fake_sr, wait_timeout = self._fake_sr()
+        voice_input = self._bare_voice_input()
+        voice_input.recognizer.listen.side_effect = wait_timeout("no speech")
+        with patch.object(voice_io_module, "sr", fake_sr), patch.object(
+            voice_io_module, "SR_AVAILABLE", True
+        ):
+            self.assertIsNone(voice_input.listen())
+
+    def test_ambient_noise_adjusted_only_once(self):
+        fake_sr, _ = self._fake_sr()
+        voice_input = self._bare_voice_input()
+        voice_input.recognizer.listen.return_value = "AUDIO"
+        voice_input.recognizer.recognize_google.return_value = "hello there"
+        with patch.object(voice_io_module, "sr", fake_sr), patch.object(
+            voice_io_module, "SR_AVAILABLE", True
+        ):
+            self.assertEqual(voice_input.listen(), "hello there")
+            self.assertEqual(voice_input.listen(), "hello there")
+        self.assertEqual(
+            voice_input.recognizer.adjust_for_ambient_noise.call_count, 1
+        )
+
+    def test_speak_async_actually_speaks(self):
+        output = self._bare_voice_output()
+        thread = output.speak_async("async hello")
+        self.assertIsNotNone(thread)
+        thread.join(timeout=2)
+        output.engine.say.assert_called_once_with("async hello")
+        output.engine.runAndWait.assert_called_once_with()
+
+    def test_close_stops_engine_and_is_idempotent(self):
+        output = self._bare_voice_output()
+        engine = output.engine
+        output.close()
+        output.close()
+        engine.stop.assert_called_once_with()
+        self.assertIsNone(output.engine)
+        self.assertFalse(output.tts_available)
+        output.speak("console only now")  # must not raise / touch engine
+
+    def test_disabled_tts_creates_no_engine(self):
+        output = VoiceOutput(enabled=False)
+        self.assertIsNone(output.engine)
+        self.assertFalse(output.tts_available)
+        output.speak("hello console")  # console only, no crash
+
+    def test_text_mode_agent_does_not_enable_tts_by_default(self):
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=False)
+            voice_output.assert_called_once_with(enabled=False)
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=False, enable_tts=True)
+            voice_output.assert_called_once_with(enabled=True)
+        with patch.object(agent_module, "VoiceOutput") as voice_output:
+            VoiceAgent(use_voice=True, enable_tts=False)
+            voice_output.assert_called_once_with(enabled=False)
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -429,6 +531,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestReminders))
     suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
     suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
+    suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)
