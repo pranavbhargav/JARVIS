@@ -96,7 +96,11 @@ class VoiceInput:
                 language=SPEECH_RECOGNITION["language"]
             )
 
-            logger.info(f"Speech recognized: {text}")
+            # Privacy: recognised speech is the user's content, so only
+            # its length is logged at INFO. The transcript is visible at
+            # DEBUG (--log-level DEBUG) for troubleshooting.
+            logger.info(f"Speech recognized ({len(text)} characters)")
+            logger.debug(f"Speech transcript: {text}")
             print(f"📝 You said: {text}")
             return text
 
@@ -145,7 +149,7 @@ class VoiceInput:
 class VoiceOutput:
     """Handles text-to-speech output with error handling"""
     
-    def __init__(self, enabled: bool = True):
+    def __init__(self, enabled: bool = True, name: str = "JARVIS"):
         """Initialize text-to-speech engine.
 
         Args:
@@ -154,8 +158,12 @@ class VoiceOutput:
                 pyttsx3/espeak and printed install warnings even though
                 only console output was wanted). speak() then prints
                 to the console only.
+            name: Agent name used for the console prefix. Previously
+                hard-coded to "JARVIS", so ``--name STELLA`` printed
+                "JARVIS:" on every reply while the header said STELLA.
         """
         self.enabled = enabled
+        self.name = name or "JARVIS"
         self._speak_lock = threading.Lock()
         self.engine = None
         self.tts_available = False
@@ -203,7 +211,7 @@ class VoiceOutput:
             text: Text to speak
         """
         try:
-            print(f"🗣️  JARVIS: {text}")
+            print(f"🗣️  {self.name}: {text}")
             logger.debug(f"Speaking: {text}")
 
             if not self.tts_available or self.engine is None:
@@ -241,7 +249,7 @@ class VoiceOutput:
         try:
             if not self.tts_available or self.engine is None:
                 # Still show the text, matching speak()'s console output.
-                print(f"🗣️  JARVIS: {text}")
+                print(f"🗣️  {self.name}: {text}")
                 return None
 
             logger.debug(f"Speaking (async): {text}")

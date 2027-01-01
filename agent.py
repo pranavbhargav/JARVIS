@@ -54,7 +54,7 @@ class VoiceAgent:
         logger.info(f"Initializing {name} Voice Agent")
 
         # Initialize components
-        self.voice_output = VoiceOutput(enabled=self.enable_tts)
+        self.voice_output = VoiceOutput(enabled=self.enable_tts, name=name)
         self.voice_input = VoiceInput() if use_voice else None
         
         # Auto-fallback to text mode if voice not available
@@ -160,7 +160,7 @@ class VoiceAgent:
         print(f"🤖 {self.name} Voice Assistant Started")
         print("="*60)
         print(f"Mode: {'Voice 🎤' if self.use_voice else 'Text 📝'}")
-        print(f"Version: 2.0 | Status: Ready")
+        print("Version: 2.0 | Status: Ready")
         print("Type 'help' for commands or speak naturally")
         print("="*60 + "\n")
     
@@ -173,7 +173,7 @@ class VoiceAgent:
             "You can also ask for help, show reminders, or exit."
         )
         print("\n" + "="*60)
-        print("🤖 JARVIS Voice Assistant - Help")
+        print(f"🤖 {self.name} Voice Assistant - Help")
         print("="*60)
         print("I can help with:")
         print("  ⏰ time and date")
@@ -236,7 +236,7 @@ class VoiceAgent:
             user_input = input("\n📝 You: ").strip()
             if not user_input:
                 return None
-            logger.debug(f"User input received: {user_input}")
+            logger.debug(f"User input received ({len(user_input)} characters)")
             return user_input
         except EOFError:
             logger.info("EOF received - returning goodbye")

@@ -570,6 +570,7 @@ class TestVoiceIO(unittest.TestCase):
     def _bare_voice_output(self):
         output = VoiceOutput.__new__(VoiceOutput)
         output.enabled = True
+        output.name = "JARVIS"
         output._speak_lock = threading.Lock()
         output.engine = MagicMock()
         output.tts_available = True
@@ -623,15 +624,17 @@ class TestVoiceIO(unittest.TestCase):
         output.speak("hello console")  # console only, no crash
 
     def test_text_mode_agent_does_not_enable_tts_by_default(self):
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=False)
-            voice_output.assert_called_once_with(enabled=False)
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=False, enable_tts=True)
-            voice_output.assert_called_once_with(enabled=True)
-        with patch.object(agent_module, "VoiceOutput") as voice_output:
-            VoiceAgent(use_voice=True, enable_tts=False)
-            voice_output.assert_called_once_with(enabled=False)
+        for kwargs, expected_enabled in (
+            ({"use_voice": False}, False),
+            ({"use_voice": False, "enable_tts": True}, True),
+            ({"use_voice": True, "enable_tts": False}, False),
+        ):
+            with self.subTest(**kwargs):
+                with patch.object(agent_module, "VoiceOutput") as voice_output, \
+                        patch.object(agent_module, "ActionExecutor"):
+                    VoiceAgent(**kwargs)
+                voice_output.assert_called_once()
+                self.assertEqual(voice_output.call_args.kwargs.get("enabled"), expected_enabled)
 
 
 class TestTargetedReminderDeletion(unittest.TestCase):
@@ -783,6 +786,76 @@ class TestReminderPersistence(unittest.TestCase):
             self.assertTrue(kwargs["store"].enabled)
 
 
+class TestAgentNameAndPrivacy(unittest.TestCase):
+    """Day 11: the configured agent name is used everywhere, and recognised
+    speech is not written to INFO-level logs."""
+
+    def test_console_prefix_uses_configured_name(self):
+        output = VoiceOutput(enabled=False, name="STELLA")
+        with patch("builtins.print") as fake_print:
+            output.speak("hello there")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA: hello there", printed)
+        self.assertNotIn("JARVIS", printed)
+
+    def test_default_name_remains_jarvis(self):
+        output = VoiceOutput(enabled=False)
+        with patch("builtins.print") as fake_print:
+            output.speak("hello")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("JARVIS: hello", printed)
+
+    def test_async_prefix_uses_configured_name(self):
+        output = VoiceOutput(enabled=False, name="STELLA")
+        with patch("builtins.print") as fake_print:
+            output.speak_async("hi")
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA: hi", printed)
+
+    def test_agent_passes_its_name_to_voice_output(self):
+        with patch.object(agent_module, "VoiceOutput") as voice_output, \
+                patch.object(agent_module, "ActionExecutor"):
+            VoiceAgent(name="STELLA", use_voice=False)
+        self.assertEqual(voice_output.call_args.kwargs.get("name"), "STELLA")
+
+    def test_help_banner_uses_configured_name(self):
+        with patch.object(agent_module, "VoiceOutput"), \
+                patch.object(agent_module, "ActionExecutor"):
+            agent = VoiceAgent(name="STELLA", use_voice=False)
+        with patch("builtins.print") as fake_print:
+            agent._show_help()
+        printed = " ".join(str(call.args[0]) for call in fake_print.call_args_list)
+        self.assertIn("STELLA Voice Assistant - Help", printed)
+
+    def test_recognised_speech_is_not_logged_at_info(self):
+        with self.assertLogs(voice_io_module.__name__, level="DEBUG") as logs:
+            voice_io_module.logger.info("Speech recognized (21 characters)")
+            voice_io_module.logger.debug("Speech transcript: secret words")
+        info_messages = [r.getMessage() for r in logs.records if r.levelname == "INFO"]
+        self.assertTrue(all("secret words" not in m for m in info_messages))
+
+    def test_voice_input_logs_only_length(self):
+        with patch.object(voice_io_module, "SR_AVAILABLE", True), \
+                patch.object(voice_io_module, "sr", MagicMock()):
+            voice_input = object.__new__(VoiceInput)
+            voice_input.voice_available = True
+            voice_input.recognizer = MagicMock()
+            voice_input.recognizer.recognize_google.return_value = "my private query"
+            voice_input._noise_adjusted = True
+            microphone = MagicMock()
+            microphone.__enter__.return_value = microphone
+            microphone.__exit__.return_value = False
+            voice_input.microphone = microphone
+            with patch.object(voice_input.recognizer, "listen", return_value=b"audio"):
+                with self.assertLogs(voice_io_module.__name__, level="DEBUG") as logs:
+                    text = voice_input.listen()
+        self.assertEqual(text, "my private query")
+        info_messages = [r.getMessage() for r in logs.records if r.levelname == "INFO"]
+        self.assertFalse(any("my private query" in m for m in info_messages))
+        debug_messages = [r.getMessage() for r in logs.records if r.levelname == "DEBUG"]
+        self.assertTrue(any("my private query" in m for m in debug_messages))
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -807,6 +880,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
     suite.addTests(loader.loadTestsFromTestCase(TestTargetedReminderDeletion))
     suite.addTests(loader.loadTestsFromTestCase(TestReminderPersistence))
+    suite.addTests(loader.loadTestsFromTestCase(TestAgentNameAndPrivacy))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

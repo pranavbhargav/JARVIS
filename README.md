@@ -21,7 +21,7 @@ layers on top and degrade to text mode automatically.
 | | |
 |---|---|
 | **Intent categories** | 14 (greeting, thanks, joke, time, date, weather, math, reminders, delete reminder, open app, web search, goodbye, …) |
-| **Test suite** | 78 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Test suite** | 85 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -166,12 +166,12 @@ python example3_custom_commands.py
 
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 78 tests, no network or audio needed
+python -m unittest test_agent -v   # 85 tests, no network or audio needed
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
 (reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number and persistence included),
 custom commands and handler isolation, weather failure paths, arithmetic
-evaluation and its safety guards, and the CLI entry point. CI runs the same commands daily
+evaluation and its safety guards, and the CLI entry point, the configured agent name and log privacy. CI runs the same commands daily
 (`.github/workflows/daily-ci.yml`).
 
 ## Sample Session
