@@ -107,6 +107,24 @@ class TestIntentRecognizer(unittest.TestCase):
         intent, _, _ = self.recognizer.recognize_intent("how are you doing today")
         self.assertEqual(intent, "greeting")
 
+    def test_weather_location_is_extracted(self):
+        for text, expected in (
+            ("weather in Mumbai", "Mumbai"),
+            ("what's the weather in New Delhi?", "New Delhi"),
+            ("how is weather in bangalore", "bangalore"),
+            ("tell me weather for tokyo", "tokyo"),
+        ):
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "weather", text)
+            params = self.recognizer.extract_parameters(text, intent)
+            self.assertEqual(params.get("location"), expected, text)
+
+    def test_weather_without_location_has_no_location_param(self):
+        for text in ("what's the weather", "tell me the weather", "weather",
+                     "what's the weather today"):
+            params = self.recognizer.extract_parameters(text, "weather")
+            self.assertNotIn("location", params, text)
+
     def test_weather_phrases_recognize(self):
         for text in ("what's the weather", "tell me the weather", "weather"):
             intent, _, _ = self.recognizer.recognize_intent(text)
@@ -371,6 +389,108 @@ class TestHonestExecution(unittest.TestCase):
         self.voice.speak.assert_called_with(
             "Sorry, I couldn't fetch weather information."
         )
+
+
+class TestWeatherLocation(unittest.TestCase):
+    """Weather requests honour an explicit city; otherwise fall back to IP."""
+
+    def setUp(self):
+        self.voice = MagicMock()
+        self.executor = ActionExecutor(self.voice)
+
+    def test_location_is_passed_to_wttr(self):
+        fake_response = MagicMock()
+        fake_response.text = "Mumbai: ☀️ +30°C"
+        fake_response.raise_for_status.return_value = None
+        with patch("requests.get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", {"location": "New Delhi"})
+        self.assertTrue(result)
+        self.assertEqual(
+            getter.call_args.args[0],
+            "https://wttr.in/New%20Delhi?format=3",
+        )
+
+    def test_missing_location_keeps_ip_lookup(self):
+        fake_response = MagicMock()
+        fake_response.text = "Bengaluru: 🌤 +27°C"
+        fake_response.raise_for_status.return_value = None
+        with patch("requests.get", return_value=fake_response) as getter:
+            result = self.executor.execute("weather", {})
+        self.assertTrue(result)
+        self.assertEqual(getter.call_args.args[0], "https://wttr.in/?format=3")
+
+
+class TestMathIntent(unittest.TestCase):
+    """Deterministic arithmetic: symbolic evaluation, no eval(), no model."""
+
+    def setUp(self):
+        self.recognizer = IntentRecognizer()
+        self.voice = MagicMock()
+        self.executor = ActionExecutor(self.voice)
+
+    def test_expressions_are_extracted(self):
+        for text, expected in (
+            ("calculate 2 + 2", "2+2"),
+            ("what is 12 * 7", "12*7"),
+            ("what is 10 divided by 4", "10/4"),
+            ("how much is 5 plus 3", "5+3"),
+            ("what's 2 to the power of 3", "2**3"),
+            ("(3 + 4) * 2", "(3+4)*2"),
+        ):
+            self.assertEqual(
+                self.recognizer.extract_parameters(text, "math").get("expression"),
+                expected,
+                text,
+            )
+
+    def test_math_intent_recognized(self):
+        for text in ("calculate 2 + 2", "what is 12 * 7", "compute 9 - 4"):
+            intent, confidence, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, "math", text)
+            self.assertGreaterEqual(confidence, 0.75, text)
+
+    def test_generic_phrases_do_not_become_math(self):
+        # "what is" / "what's" alone must not steal other intents.
+        cases = {
+            "what is the time": "time",
+            "what's the weather": "weather",
+            "what's up": "greeting",
+            "what is the date": "date",
+        }
+        for text, expected in cases.items():
+            intent, _, _ = self.recognizer.recognize_intent(text)
+            self.assertEqual(intent, expected, text)
+
+    def test_evaluation_results(self):
+        self.assertEqual(self.executor.evaluate_expression("2 + 2"), 4)
+        self.assertEqual(self.executor.evaluate_expression("12 * 7"), 84)
+        self.assertAlmostEqual(self.executor.evaluate_expression("10 / 4"), 2.5)
+        self.assertEqual(self.executor.evaluate_expression("(3 + 4) * 2"), 14)
+        self.assertEqual(self.executor.evaluate_expression("2 ** 3"), 8)
+        self.assertEqual(self.executor.evaluate_expression("-5 + 2"), -3)
+
+    def test_unsafe_or_invalid_inputs_are_rejected(self):
+        for expression in (
+            "__import__('os').system('ls')",
+            "2 +",
+            "1 / 0",
+            "2 ** 1000",   # exponent guard
+            "9" * 200,      # length guard
+            "abs(-1)",
+        ):
+            self.assertIsNone(self.executor.evaluate_expression(expression), expression)
+
+    def test_execute_formats_answer_and_failure(self):
+        self.assertTrue(self.executor.execute("math", {"expression": "10 / 4"}))
+        self.voice.speak.assert_called_with("The answer is 2.5.")
+
+        self.voice.speak.reset_mock()
+        self.assertFalse(self.executor.execute("math", {}))
+        self.voice.speak.assert_called_with("What would you like me to calculate?")
+
+        self.voice.speak.reset_mock()
+        self.assertFalse(self.executor.execute("math", {"expression": "1 / 0"}))
+        self.voice.speak.assert_called_with("Sorry, I couldn't calculate that.")
 
 
 class TestAppEntities(unittest.TestCase):

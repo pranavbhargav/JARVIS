@@ -36,6 +36,17 @@ COMMANDS = {
         "responses": ["Sure, here's one:"],
         "action": "tell_joke"
     },
+    "math": {
+        # Only fires when the utterance actually carries an arithmetic
+        # expression (see IntentRecognizer._extract_math_expression);
+        # "what is" alone is too generic to own an intent.
+        "keywords": [
+            "calculate", "compute", "what is", "what's", "whats",
+            "how much is", "solve"
+        ],
+        "responses": ["The answer is {data}."],
+        "action": "calculate"
+    },
     "time": {
         "keywords": [
             "time", "what time", "what time is it", "current time",

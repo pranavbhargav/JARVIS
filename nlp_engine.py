@@ -14,6 +14,58 @@ from config import COMMANDS, CONFIDENCE_THRESHOLD
 logger = logging.getLogger(__name__)
 
 
+# Words that map to arithmetic operators, longest phrase first.
+_MATH_WORDS = [
+    ("to the power of", "**"),
+    ("multiplied by", "*"),
+    ("divided by", "/"),
+    ("plus", "+"),
+    ("minus", "-"),
+    ("times", "*"),
+    ("over", "/"),
+]
+_MATH_RUN = re.compile(r"[0-9+\-*/%().]+")
+_MATH_OPERATORS = set("+-*/%()")
+
+
+def extract_math_expression(text: str) -> Optional[str]:
+    """Return the arithmetic expression contained in ``text``, or None.
+
+    Deterministic and symbolic: the text is normalised ("2 plus 2" ->
+    "2 + 2"), then the longest run made only of digits, operators and
+    parentheses that holds both a digit and an operator is returned.
+    "what is the time" and "what's the weather" yield None, which is how
+    the generic "what is" trigger is kept from hijacking other intents.
+    """
+    if not text or not any(ch.isdigit() for ch in text):
+        return None
+
+    # Pad operators with spaces so the operator token is separated from the
+    # surrounding digits before word-based operators are substituted.
+    normalized = re.sub(r"([+\-*/%^()])", r" \1 ", text.lower())
+    for word, symbol in _MATH_WORDS:
+        normalized = re.sub(rf"(?<![a-z]){re.escape(word)}(?![a-z])", f" {symbol} ", normalized)
+    normalized = normalized.replace("^", "**")
+    # Re-join operators with their operands: "2 + 2" -> "2+2", "( 3 + 4 )" -> "(3+4)".
+    normalized = re.sub(r"\s*([+\-*/%()])\s*", r"\1", normalized)
+
+    best = None
+    for run in _MATH_RUN.findall(normalized):
+        candidate = run.strip(" .")
+        if not any(ch.isdigit() for ch in candidate):
+            continue
+        if not any(ch in _MATH_OPERATORS for ch in candidate):
+            continue
+        # A bare number in parentheses is not an expression worth answering.
+        if not re.search(r"\d\s*[+\-*/%]", candidate) and not re.search(r"[+\-*/%]\s*\d", candidate):
+            continue
+        if candidate.count("(") != candidate.count(")"):
+            continue
+        if best is None or len(candidate) > len(best):
+            best = candidate
+    return best
+
+
 class IntentRecognizer:
     """Recognizes user intent from text input using NLP techniques"""
     
@@ -144,6 +196,12 @@ class IntentRecognizer:
                     intent_config["keywords"]
                 )
 
+                # "what is" / "what's" are generic phrases: the math intent
+                # may only compete when the utterance really contains an
+                # arithmetic expression.
+                if intent_name == "math" and extract_math_expression(user_text) is None:
+                    continue
+
                 # Update best match if this is better. Tie-break order:
                 # confidence, then specificity (longer phrases win), then
                 # earliest match in the sentence — a command verb at the
@@ -254,6 +312,11 @@ class IntentRecognizer:
         "find information about", "find information on", "search",
         "find", "lookup",
     ]
+    # Trailing words that are not part of a place name.
+    _WEATHER_FILLER = {
+        "today", "now", "right", "please", "currently", "tomorrow",
+        "outside", "there", "here",
+    }
 
     def _extract_after_trigger(self, text: str, triggers: List[str]) -> Optional[str]:
         """Find the longest matching trigger phrase and return the text after it, trimmed."""
@@ -288,6 +351,18 @@ class IntentRecognizer:
                 if query:
                     params["query"] = query
                     logger.debug(f"Extracted search query: {params['query']}")
+
+            elif intent_name == "weather":
+                location = self._extract_weather_location(user_text)
+                if location:
+                    params["location"] = location
+                    logger.debug(f"Extracted weather location: {location}")
+
+            elif intent_name == "math":
+                expression = extract_math_expression(user_text)
+                if expression:
+                    params["expression"] = expression
+                    logger.debug(f"Extracted math expression: {expression}")
             
             return params
         
@@ -295,6 +370,29 @@ class IntentRecognizer:
             logger.error(f"Error extracting parameters: {e}")
             return {}
     
+    def _extract_weather_location(self, text: str) -> Optional[str]:
+        """Extract an optional place name from a weather request.
+
+        "what's the weather in New Delhi" -> "New Delhi". Returns None for
+        location-less requests ("what's the weather"), which keeps the
+        existing IP-based lookup behaviour.
+        """
+        stripped = text.strip().rstrip("?!. ").strip()
+        match = re.search(
+            r"\b(?:in|at|for)\s+([A-Za-z\u00C0-\u024F][A-Za-z\u00C0-\u024F .'\-]{0,39})$",
+            stripped,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        words = match.group(1).strip().split()
+        while words and words[-1].lower() in self._WEATHER_FILLER:
+            words.pop()
+        location = " ".join(words).strip(" .,'-")
+        if not location or location.lower() in {"the", "it", "weather"}:
+            return None
+        return location
+
     def get_supported_intents(self) -> List[str]:
         """Get list of all supported intents"""
         return list(self.commands.keys())
