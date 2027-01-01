@@ -312,6 +312,13 @@ class IntentRecognizer:
         "find information about", "find information on", "search",
         "find", "lookup",
     ]
+    # Spoken ordinals/cardinals accepted when selecting a reminder by ID.
+    _NUMBER_WORDS = {
+        "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+        "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    }
     # Trailing words that are not part of a place name.
     _WEATHER_FILLER = {
         "today", "now", "right", "please", "currently", "tomorrow",
@@ -363,13 +370,34 @@ class IntentRecognizer:
                 if expression:
                     params["expression"] = expression
                     logger.debug(f"Extracted math expression: {expression}")
-            
+
+            elif intent_name == "delete_reminder":
+                reminder_id = self._extract_reminder_id(user_text)
+                if reminder_id is not None:
+                    params["reminder_id"] = reminder_id
+                    logger.debug(f"Extracted reminder ID: {reminder_id}")
+
             return params
         
         except Exception as e:
             logger.error(f"Error extracting parameters: {e}")
             return {}
     
+    def _extract_reminder_id(self, text: str) -> Optional[int]:
+        """Extract a reminder ID from a targeted-deletion request.
+
+        Accepts digits ("delete reminder 3", "delete reminder #3",
+        "remove reminder number 3") and spoken numbers/ordinals
+        ("delete the second reminder"). Returns None when no ID is given.
+        """
+        match = re.search(r"(?:#|number\s*)?\b(\d+)\b", text, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        for word, value in self._NUMBER_WORDS.items():
+            if re.search(rf"\b{word}\b", text, re.IGNORECASE):
+                return value
+        return None
+
     def _extract_weather_location(self, text: str) -> Optional[str]:
         """Extract an optional place name from a weather request.
 

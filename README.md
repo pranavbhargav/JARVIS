@@ -20,8 +20,8 @@ layers on top and degrade to text mode automatically.
 
 | | |
 |---|---|
-| **Intent categories** | 13 (greeting, thanks, joke, time, date, weather, math, reminders, open app, web search, goodbye, …) |
-| **Test suite** | 63 unit tests, stdlib `unittest`, runs in < 1 s |
+| **Intent categories** | 14 (greeting, thanks, joke, time, date, weather, math, reminders, delete reminder, open app, web search, goodbye, …) |
+| **Test suite** | 69 unit tests, stdlib `unittest`, runs in < 1 s |
 | **Runtime deps** | `SpeechRecognition`, `pyttsx3`, `requests` — all optional except `requests` |
 | **Works without hardware** | Yes — `--text-mode` never touches a microphone or TTS engine |
 | **Packaging** | `pip install .` → `jarvis` console command |
@@ -165,10 +165,10 @@ python example3_custom_commands.py
 
 ### Run the Tests
 ```bash
-python -m unittest test_agent -v   # 63 tests, no network or audio needed
+python -m unittest test_agent -v   # 69 tests, no network or audio needed
 ```
 The suite covers intent recognition and tie-breaking, parameter extraction
-(reminder text, search query, weather city, app names), reminder lifecycle,
+(reminder text, search query, weather city, app names), reminder lifecycle (delete-by-number included),
 custom commands and handler isolation, weather failure paths, arithmetic
 evaluation and its safety guards, and the CLI entry point. CI runs the same commands daily
 (`.github/workflows/daily-ci.yml`).
@@ -244,12 +244,14 @@ JARVIS: The weather information is New Delhi: ☀️ +21°C
 ### 6. **Reminders**
 - Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
   `show reminders`, `show me my reminders` (show); `clear reminders`,
-  `clear all reminders` (clear)
+  `clear all reminders` (clear); `delete reminder 2` / `delete the second reminder`
+  (delete one by number)
 - Examples:
   - "Remind me to buy groceries"
   - "Set a reminder for the meeting"
   - "Show me my reminders"
   - "Clear all reminders"
+  - "Delete reminder 2" (removes just reminder #2, by number or ordinal)
 
 ### 7. **Open Application**
 - Keywords: `open`, `launch`

@@ -32,6 +32,7 @@ class ActionType(Enum):
     SET_REMINDER = "set_reminder"
     SHOW_REMINDERS = "show_reminders"
     CLEAR_REMINDERS = "clear_reminders"
+    DELETE_REMINDER = "delete_reminder"
     OPEN_APPLICATION = "open_application"
     SEARCH_WEB = "search_web"
     CALCULATE = "calculate"
@@ -124,6 +125,7 @@ class ActionExecutor:
             ActionType.SET_REMINDER: self._handle_set_reminder,
             ActionType.SHOW_REMINDERS: self._handle_show_reminders,
             ActionType.CLEAR_REMINDERS: self._handle_clear_reminders,
+            ActionType.DELETE_REMINDER: self._handle_delete_reminder,
             ActionType.OPEN_APPLICATION: self._handle_open_app,
             ActionType.SEARCH_WEB: self._handle_search_web,
             ActionType.CALCULATE: self._handle_calculate,
@@ -400,6 +402,45 @@ class ActionExecutor:
             self.voice_output.speak("I couldn't clear the reminders.")
             return False
     
+    def _handle_delete_reminder(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
+        """Delete one reminder by ID."""
+        try:
+            raw_id = (parameters or {}).get("reminder_id")
+            if raw_id is None:
+                self.voice_output.speak("Which reminder number would you like to delete?")
+                logger.warning("Targeted reminder deletion requested without an ID")
+                return False
+
+            try:
+                reminder_id = int(raw_id)
+            except (TypeError, ValueError):
+                self.voice_output.speak("I couldn't understand that reminder number.")
+                return False
+
+            # Snapshot the text before deleting so the confirmation can name it.
+            target = next(
+                (r for r in self.reminders if r.get("id") == reminder_id), None
+            )
+            if target is None:
+                self.voice_output.speak(f"I couldn't find reminder number {reminder_id}.")
+                logger.warning(f"Reminder {reminder_id} not found for deletion")
+                return False
+
+            self.clear_reminder_by_id(reminder_id)
+            message = f"Deleted reminder {reminder_id}: {target['text']}"
+            try:
+                message = random.choice(intent_config["responses"]).format(data=message)
+            except Exception:
+                pass  # fall back to the composed message
+            self.voice_output.speak(message)
+            logger.info(f"Deleted reminder {reminder_id}: {target['text']}")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error deleting reminder: {e}")
+            self.voice_output.speak("I couldn't delete that reminder.")
+            return False
+
     def _handle_open_app(self, intent_config: Dict, parameters: Optional[Dict] = None) -> bool:
         """Open an application"""
         app = None  # bound before try: except blocks below reference it

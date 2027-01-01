@@ -630,6 +630,63 @@ class TestVoiceIO(unittest.TestCase):
             voice_output.assert_called_once_with(enabled=False)
 
 
+class TestTargetedReminderDeletion(unittest.TestCase):
+    """Day 9: delete a single reminder by ID via voice/text."""
+
+    def setUp(self):
+        self.recognizer = IntentRecognizer()
+        self.output = MagicMock()
+        self.executor = ActionExecutor(self.output)
+
+    def test_delete_intent_does_not_clear_everything(self):
+        intent, _, _ = self.recognizer.recognize_intent("delete reminder 2")
+        self.assertEqual(intent, "delete_reminder")
+        intent, _, _ = self.recognizer.recognize_intent("clear all reminders")
+        self.assertEqual(intent, "clear_reminders")
+
+    def test_extract_numeric_and_spoken_reminder_ids(self):
+        for phrase, expected in (
+            ("delete reminder 3", 3),
+            ("remove reminder #4", 4),
+            ("delete reminder number 2", 2),
+            ("delete the second reminder", 2),
+            ("remove the first reminder", 1),
+        ):
+            with self.subTest(phrase=phrase):
+                params = self.recognizer.extract_parameters(phrase, "delete_reminder")
+                self.assertEqual(params.get("reminder_id"), expected)
+
+    def test_extract_missing_id(self):
+        params = self.recognizer.extract_parameters("delete reminder", "delete_reminder")
+        self.assertNotIn("reminder_id", params)
+
+    def test_delete_single_reminder_keeps_others(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        self.executor.execute("reminder", {"reminder_text": "call mom"})
+        self.assertTrue(
+            self.executor.execute("delete_reminder", {"reminder_id": 1})
+        )
+        remaining = self.executor.get_reminders()
+        self.assertEqual(len(remaining), 1)
+        self.assertEqual(remaining[0]["text"], "call mom")
+        self.assertIn("Deleted reminder 1", self.output.speak.call_args[0][0])
+
+    def test_delete_unknown_id_is_honest_failure(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        before = self.executor.action_count
+        self.assertFalse(
+            self.executor.execute("delete_reminder", {"reminder_id": 99})
+        )
+        self.assertEqual(self.executor.action_count, before)
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+
+    def test_delete_without_id_asks_for_number(self):
+        self.executor.execute("reminder", {"reminder_text": "buy milk"})
+        self.assertFalse(self.executor.execute("delete_reminder", {}))
+        self.assertIn("Which reminder number", self.output.speak.call_args[0][0])
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -652,6 +709,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestHonestExecution))
     suite.addTests(loader.loadTestsFromTestCase(TestAppEntities))
     suite.addTests(loader.loadTestsFromTestCase(TestVoiceIO))
+    suite.addTests(loader.loadTestsFromTestCase(TestTargetedReminderDeletion))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

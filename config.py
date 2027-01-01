@@ -99,6 +99,17 @@ COMMANDS = {
         "responses": ["{data}"],
         "action": "clear_reminders"
     },
+    "delete_reminder": {
+        # Singular, targeted deletion ("delete reminder 2") — distinct from
+        # the plural "clear reminders" intent that removes everything.
+        "keywords": [
+            "delete reminder", "remove reminder", "clear reminder",
+            "delete a reminder", "remove a reminder", "delete reminder number",
+            "remove reminder number"
+        ],
+        "responses": ["{data}"],
+        "action": "delete_reminder"
+    },
     "open_app": {
         # NOTE: no bare "start" keyword ("start the meeting" was being
         # routed to open_app with no application).
