@@ -153,10 +153,14 @@ python example3_custom_commands.py
   - "Tell me the weather"
 
 ### 5. **Reminders**
-- Keywords: `remind`, `set reminder`, `remember`
+- Keywords: `remind`, `set reminder`, `set a reminder`, `remember` (set);
+  `show reminders`, `show me my reminders` (show); `clear reminders`,
+  `clear all reminders` (clear)
 - Examples:
   - "Remind me to buy groceries"
   - "Set a reminder for the meeting"
+  - "Show me my reminders"
+  - "Clear all reminders"
 
 ### 6. **Open Application**
 - Keywords: `open`, `launch`

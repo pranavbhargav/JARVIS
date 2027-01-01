@@ -65,9 +65,28 @@ COMMANDS = {
         "action": "get_date"
     },
     "reminder": {
-        "keywords": ["remind", "set reminder", "remember", "reminder", "show reminders"],
+        "keywords": [
+            "remind", "remind me", "set reminder", "set a reminder",
+            "remember", "reminder"
+        ],
         "responses": ["Reminder set: {data}"],
         "action": "set_reminder"
+    },
+    "show_reminders": {
+        "keywords": [
+            "show reminders", "show me my reminders", "show my reminders",
+            "list reminders", "what are my reminders"
+        ],
+        "responses": ["{data}"],
+        "action": "show_reminders"
+    },
+    "clear_reminders": {
+        "keywords": [
+            "clear reminders", "clear all reminders", "clear my reminders",
+            "delete reminders", "remove reminders", "delete all reminders"
+        ],
+        "responses": ["{data}"],
+        "action": "clear_reminders"
     },
     "open_app": {
         # NOTE: no bare "start" keyword ("start the meeting" was being

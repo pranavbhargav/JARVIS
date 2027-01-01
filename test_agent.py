@@ -256,6 +256,66 @@ class TestExecutorIsolation(unittest.TestCase):
         self.assertFalse(executor.execute("definitely_not_an_intent"))
 
 
+class TestReminders(unittest.TestCase):
+    """Day 3: show/clear intents, unique IDs, no phantom reminders"""
+
+    def setUp(self):
+        self.agent = VoiceAgent(name="JARVIS", use_voice=False)
+        self.mock_voice = MagicMock()
+        self.agent.voice_output = self.mock_voice
+        self.agent.action_executor.voice_output = self.mock_voice
+        self.executor = self.agent.action_executor
+
+    def spoken(self):
+        return [call.args[0] for call in self.mock_voice.speak.call_args_list]
+
+    def test_show_reminders_is_its_own_intent(self):
+        intent, _, _ = self.agent.intent_recognizer.recognize_intent("show reminders")
+        self.assertEqual(intent, "show_reminders")
+        intent, _, _ = self.agent.intent_recognizer.recognize_intent("show me my reminders")
+        self.assertEqual(intent, "show_reminders")
+
+    def test_show_reminders_does_not_create_a_reminder(self):
+        self.agent._process_input("remind me to buy milk")
+        self.mock_voice.reset_mock()
+        self.agent._process_input("show me my reminders")
+        self.assertEqual(len(self.executor.get_reminders()), 1)
+        self.assertTrue(any("buy milk" in text for text in self.spoken()))
+
+    def test_clear_reminders_intent_clears_all(self):
+        self.agent._process_input("remind me to buy milk")
+        self.agent._process_input("remind me to call John")
+        self.mock_voice.reset_mock()
+        self.agent._process_input("clear all reminders")
+        self.assertEqual(self.executor.get_reminders(), [])
+        self.assertTrue(any("Cleared 2" in text for text in self.spoken()))
+
+    def test_bare_remind_creates_no_phantom_reminder(self):
+        self.executor.execute("reminder", {})
+        self.executor.execute("reminder", None)
+        self.assertEqual(self.executor.get_reminders(), [])
+        self.assertIn(
+            "What would you like me to remind you about?", self.spoken()
+        )
+
+    def test_reminder_ids_are_never_reused(self):
+        self.executor.execute("reminder", {"reminder_text": "a"})
+        self.executor.execute("reminder", {"reminder_text": "b"})
+        self.assertTrue(self.executor.clear_reminder_by_id(1))
+        self.executor.execute("reminder", {"reminder_text": "c"})
+        ids = [r["id"] for r in self.executor.get_reminders()]
+        self.assertEqual(ids, [2, 3])
+
+    def test_get_reminders_returns_a_copy(self):
+        self.executor.execute("reminder", {"reminder_text": "original"})
+        returned = self.executor.get_reminders()
+        returned.append({"id": 99, "text": "fake"})
+        returned[0]["text"] = "mutated"
+        stored = self.executor.get_reminders()
+        self.assertEqual(len(stored), 1)
+        self.assertEqual(stored[0]["text"], "original")
+
+
 def run_tests():
     """Run all tests"""
     print("""
@@ -274,6 +334,7 @@ def run_tests():
     suite.addTests(loader.loadTestsFromTestCase(TestUtilities))
     suite.addTests(loader.loadTestsFromTestCase(TestCustomCommands))
     suite.addTests(loader.loadTestsFromTestCase(TestExecutorIsolation))
+    suite.addTests(loader.loadTestsFromTestCase(TestReminders))
     
     # Run tests
     runner = unittest.TextTestRunner(verbosity=2)

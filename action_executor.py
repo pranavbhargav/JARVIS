@@ -27,6 +27,8 @@ class ActionType(Enum):
     GET_DATE = "get_date"
     GET_WEATHER = "get_weather"
     SET_REMINDER = "set_reminder"
+    SHOW_REMINDERS = "show_reminders"
+    CLEAR_REMINDERS = "clear_reminders"
     OPEN_APPLICATION = "open_application"
     SEARCH_WEB = "search_web"
     TELL_JOKE = "tell_joke"
@@ -105,6 +107,7 @@ class ActionExecutor:
         self.custom_handlers: Dict[str, Callable] = {}
         self.action_handlers_by_name: Dict[str, Callable] = {}
         self.reminders: List[Dict[str, Any]] = []
+        self._next_reminder_id = 1  # monotonic; never reused after deletion
         self.jokes: List[str] = self.DEFAULT_JOKES.copy()
         self.action_count = 0  # Track number of actions executed
         
@@ -115,6 +118,8 @@ class ActionExecutor:
             ActionType.GET_DATE: self._handle_get_date,
             ActionType.GET_WEATHER: self._handle_get_weather,
             ActionType.SET_REMINDER: self._handle_set_reminder,
+            ActionType.SHOW_REMINDERS: self._handle_show_reminders,
+            ActionType.CLEAR_REMINDERS: self._handle_clear_reminders,
             ActionType.OPEN_APPLICATION: self._handle_open_app,
             ActionType.SEARCH_WEB: self._handle_search_web,
             ActionType.TELL_JOKE: self._handle_tell_joke,
@@ -273,26 +278,71 @@ class ActionExecutor:
     def _handle_set_reminder(self, intent_config: Dict, parameters: Optional[Dict] = None) -> None:
         """Set a reminder"""
         try:
-            reminder_text = (
-                parameters.get("reminder_text", "Reminder set") 
-                if parameters 
-                else "Reminder set"
-            )
-            
+            raw_text = parameters.get("reminder_text") if parameters else None
+            reminder_text = str(raw_text).strip() if raw_text is not None else ""
+
+            if not reminder_text:
+                # Never invent a reminder: a bare "remind me" (or a
+                # mis-routed "show me my reminders") used to create a
+                # phantom reminder literally reading "Reminder set".
+                self.voice_output.speak("What would you like me to remind you about?")
+                logger.warning("Reminder requested without text; nothing stored")
+                return
+
             reminder = {
                 "text": reminder_text,
                 "created_at": datetime.now(),
-                "id": len(self.reminders) + 1
+                "id": self._next_reminder_id,
             }
-            
+            self._next_reminder_id += 1
+
             self.reminders.append(reminder)
             response = random.choice(intent_config["responses"]).format(data=reminder_text)
             self.voice_output.speak(response)
             logger.info(f"Reminder set: {reminder_text} (ID: {reminder['id']})")
-        
+
         except Exception as e:
             logger.error(f"Error setting reminder: {e}")
             self.voice_output.speak("I couldn't set the reminder.")
+
+    def _handle_show_reminders(self, intent_config: Dict, parameters: Optional[Dict] = None) -> None:
+        """Speak the current reminder list"""
+        try:
+            if not self.reminders:
+                self.voice_output.speak("You don't have any reminders set.")
+                return
+            listing = "; ".join(
+                f"[{reminder['id']}] {reminder['text']}" for reminder in self.reminders
+            )
+            message = f"You have {len(self.reminders)} reminder(s): {listing}"
+            try:
+                message = random.choice(intent_config["responses"]).format(data=message)
+            except Exception:
+                pass  # fall back to the composed message
+            self.voice_output.speak(message)
+            logger.info(f"Spoke {len(self.reminders)} reminder(s)")
+        except Exception as e:
+            logger.error(f"Error showing reminders: {e}")
+            self.voice_output.speak("Error retrieving reminders.")
+
+    def _handle_clear_reminders(self, intent_config: Dict, parameters: Optional[Dict] = None) -> None:
+        """Clear all reminders"""
+        try:
+            count = len(self.reminders)
+            self.reminders.clear()
+            if count:
+                message = f"Cleared {count} reminder(s)."
+            else:
+                message = "You don't have any reminders set."
+            try:
+                message = random.choice(intent_config["responses"]).format(data=message)
+            except Exception:
+                pass  # fall back to the composed message
+            self.voice_output.speak(message)
+            logger.info(f"Cleared all reminders ({count} total)")
+        except Exception as e:
+            logger.error(f"Error clearing reminders: {e}")
+            self.voice_output.speak("I couldn't clear the reminders.")
     
     def _handle_open_app(self, intent_config: Dict, parameters: Optional[Dict] = None) -> None:
         """Open an application"""
@@ -384,7 +434,8 @@ class ActionExecutor:
             List of reminder dictionaries
         """
         logger.debug(f"Retrieved {len(self.reminders)} reminders")
-        return self.reminders
+        # Copy (list and dicts) so callers cannot mutate internal state.
+        return [dict(reminder) for reminder in self.reminders]
     
     def get_pending_reminders(self) -> List[Dict[str, Any]]:
         """

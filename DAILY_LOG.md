@@ -4,12 +4,13 @@ One real improvement batch per day: code change + tests passing + commit
 and push on the same day. This file is updated in the same commit as the
 change it describes (no empty/streak-only commits).
 
-**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 2 of 8 batches complete** (Day 2's batch was completed ahead of schedule in the same session)
+**Current streak: 1 day** (starts 2027-01-01) · **Programme progress: Day 3 of 8 batches complete** (Days 2–3 completed ahead of schedule in the same session; the calendar streak continues with the next daily session)
 
 | Day | Date | Change | Tests |
 |-----|------|--------|-------|
 | 1 | 2027-01-01 | Applied the previously unapplied `jarvis-fixes.patch` (search/reminder trigger extraction, `quote_plus` search URLs, `shlex.split` app launching, duplicate joke removed) and deleted the patch file. Implemented the documented-but-missing `VoiceAgent.add_custom_command()` (with optional custom `handler=`), per-instance command tables for recognizer/executor (global `config.COMMANDS` is never mutated), per-instance `APP_COMMANDS` (no class-level leak), `register_custom_handler` / `register_action_handler` on `ActionExecutor`, and rewrote `example3_custom_commands.py` / `example4_advanced.py` so they actually run. Added daily CI workflow. | 22 tests pass; examples 3/4 smoke-tested (previously crashed with `AttributeError`) |
 | 2 | 2027-01-01 (ahead of schedule) | Intent scoring: removed hijacker keywords from `config.py` (bare `today` from date — “is it raining today?” scored 1.0 for *date*; bare `start` from open_app — “start the meeting” routed to opening an app) and added phrase keywords (`what is the date`, `today's date`, `search for`, `find information about`, `what's the weather`, `tell me the time`, …). Tie-breaks in `nlp_engine.recognize_intent` are now confidence → specificity → earliest match position, so “search for time in python” is *search*, not *time*. README command lists updated to match. | 30 tests pass (8 new negative/phrase recognition tests) |
+| 3 | 2027-01-01 (ahead of schedule) | Reminders end-to-end: new `show_reminders` and `clear_reminders` intents/actions (the help text promised clear, but no path could reach it; “show me my reminders” previously *created* a phantom reminder reading “Reminder set: Reminder set”). `_handle_set_reminder` now stores nothing and asks what to remind about when no text is given. Reminder IDs come from a monotonic counter instead of `len+1` (which reused IDs after deletions). `get_reminders()` returns copies so callers can't mutate internal state. README updated. | 36 tests pass (6 new reminder tests) |
 
 ## How the streak is maintained
 
@@ -25,7 +26,7 @@ change it describes (no empty/streak-only commits).
 - [x] **Day 2 — Intent scoring:** stop single generic keywords (`today`,
   `time`, `start` in `config.py`) from hijacking any sentence containing
   them; phrase-weighted scoring; negative recognition tests.
-- [ ] **Day 3 — Reminders end-to-end:** `show/clear reminders` as real
+- [x] **Day 3 — Reminders end-to-end:** `show/clear reminders` as real
   intents (no phantom “Reminder set: Reminder set”), unique reminder IDs
   (counter, not `len+1`), reachable clear path.
 - [ ] **Day 4 — Honest execution results:** handlers return success/failure
